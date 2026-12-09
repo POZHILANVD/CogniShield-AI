@@ -1,0 +1,25 @@
+﻿
+# Python
+.venv/
+venv/
+__pycache__/
+*.pyc
+.env
+.env.*
+
+# Node
+node_modules/
+dist/
+build/
+
+# Generated files
+*.tsbuildinfo
+database/*.db
+database/report_*.csv
+
+# Backup files
+dashboard/*backup*.py
+
+# IDE
+.vscode/
+.DS_Store

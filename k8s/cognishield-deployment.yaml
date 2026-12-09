@@ -1,0 +1,83 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cognishield-backend
+  labels:
+    app: cognishield-backend
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: cognishield-backend
+  template:
+    metadata:
+      labels:
+        app: cognishield-backend
+    spec:
+      containers:
+        - name: backend
+          image: cognishield/backend:2.0.0
+          ports:
+            - containerPort: 8000
+          env:
+            - name: POSTGRES_URL
+              valueFrom:
+                secretKeyRef:
+                  name: cognishield-secrets
+                  key: postgres-url
+            - name: REDIS_URL
+              value: "redis://cognishield-redis:6379/0"
+            - name: NEO4J_URI
+              value: "bolt://cognishield-neo4j:7687"
+          resources:
+            requests:
+              cpu: "500m"
+              memory: "1Gi"
+            limits:
+              cpu: "1500m"
+              memory: "2Gi"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: cognishield-backend-svc
+spec:
+  selector:
+    app: cognishield-backend
+  ports:
+    - port: 8000
+      targetPort: 8000
+  type: ClusterIP
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cognishield-frontend
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: cognishield-frontend
+  template:
+    metadata:
+      labels:
+        app: cognishield-frontend
+    spec:
+      containers:
+        - name: frontend
+          image: cognishield/frontend:2.0.0
+          ports:
+            - containerPort: 80
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: cognishield-frontend-svc
+spec:
+  selector:
+    app: cognishield-frontend
+  ports:
+    - port: 80
+      targetPort: 80
+  type: LoadBalancer
+
