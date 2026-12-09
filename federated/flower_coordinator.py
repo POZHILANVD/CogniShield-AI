@@ -26,7 +26,7 @@ AGENT_PROFILES: List[Dict] = [
 
 
 class MultiAgentFLCoordinator:
-    """Runs live multi-agent FedAvg rounds with pairwise secure masking & Differential Privacy."""
+    """Runs an in-process FedAvg demonstration; this is not secure aggregation or formal DP."""
 
     def __init__(self, input_size: int = 78, num_classes: int = 15, noise_mult: float = 0.0001, clip_norm: float = 1.0):
         self.input_size = input_size
@@ -35,7 +35,7 @@ class MultiAgentFLCoordinator:
         self.clip_norm = clip_norm
         self.global_model = IDSNet(input_size, num_classes)
         self.round_num = 0
-        self.cumulative_epsilon = 0.0
+        self.cumulative_noise_indicator = 0.0
 
     @staticmethod
     def _get_weights(model: nn.Module) -> List[np.ndarray]:
@@ -55,12 +55,18 @@ class MultiAgentFLCoordinator:
         return h.hexdigest()[:16]
 
     def run_federated_round(self, X_batch: np.ndarray | None = None, y_batch: np.ndarray | None = None) -> Dict:
-        """Simulate one privacy-preserving federated round across all 5 specialized agents."""
+        """Simulate one FedAvg round across synthetic client shards for UI/testing."""
         self.round_num += 1
         rng = np.random.default_rng(100 + self.round_num)
-        if X_batch is None or len(X_batch) < 25:
+        if X_batch is None and y_batch is None:
             X_batch = rng.normal(0.0, 1.0, size=(120, self.input_size)).astype(np.float32)
             y_batch = rng.integers(0, self.num_classes, size=(120,), dtype=np.int64)
+        elif X_batch is None or y_batch is None:
+            raise ValueError("X_batch and y_batch must both be provided for labeled client data.")
+        elif len(X_batch) != len(y_batch):
+            raise ValueError("X_batch and y_batch must contain the same number of samples.")
+        elif len(X_batch) < 25:
+            raise ValueError("At least 25 labeled samples are required for a federated round.")
 
         global_weights = self._get_weights(self.global_model)
         client_updates = []
@@ -113,8 +119,8 @@ class MultiAgentFLCoordinator:
                     "specialty": profile["specialty"],
                     "local_samples": profile["samples"],
                     "local_loss": round(loss_val, 4),
-                    "encrypted_update_digest": self._hash_weights(dp_w),
-                    "status": "Aggregated (Secure Mask + DP)",
+                    "update_digest": self._hash_weights(dp_w),
+                    "status": "Simulated update (not encrypted)",
                 }
             )
 
@@ -130,13 +136,15 @@ class MultiAgentFLCoordinator:
                 agg_weights.append(global_weights[layer_idx])
 
         self._set_weights(self.global_model, agg_weights)
-        self.cumulative_epsilon += 0.000048
+        self.cumulative_noise_indicator += self.noise_mult
 
         return {
             "round": self.round_num,
-            "framework": "Flower (flwr) + FedAvg" if HAS_FLOWER else "CogniShield FedAvg + Secure Masking",
+            "framework": "In-process FedAvg simulation",
+            "data_mode": "synthetic_demo",
+            "privacy_status": "No formal differential-privacy guarantee or cryptographic secure aggregation",
             "participating_agents": len(AGENT_PROFILES),
-            "cumulative_dp_epsilon": round(self.cumulative_epsilon, 6),
+            "cumulative_noise_indicator": round(self.cumulative_noise_indicator, 6),
             "global_model_digest": self._hash_weights(agg_weights),
             "agent_reports": agent_reports,
         }

@@ -1,7 +1,7 @@
 # ============================================================
 # FEDERATED LEARNING — Supervised Classifier
 # Uses neural network trained on all attack types directly
-# Achieves 90%+ accuracy with FL + Differential Privacy
+# In-process FedAvg experiment; parameter noise is not formal differential privacy.
 # ============================================================
 
 import numpy as np
@@ -12,15 +12,18 @@ from sklearn.metrics import (accuracy_score, f1_score,
                               classification_report)
 warnings.filterwarnings('ignore')
 
+PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if PROJECT_ROOT not in sys.path:
+    sys.path.insert(0, PROJECT_ROOT)
+from core.config import DATA_DIR, MODEL_DIR, RESULT_DIR
+
 print("="*60)
 print("  Federated Learning — Supervised IDS Classifier")
-print("  FedAvg + Differential Privacy")
+print("  In-process FedAvg experiment (heuristic parameter noise only)")
 print("="*60)
 
-DATA_DIR   = r"C:\ids_project\data"
-MODEL_DIR  = r"C:\ids_project\models"
-RESULT_DIR = r"C:\ids_project\results"
 os.makedirs(RESULT_DIR, exist_ok=True)
+os.makedirs(MODEL_DIR, exist_ok=True)
 
 # ── Config ───────────────────────────────────────────────────
 NUM_ROUNDS   = 15
@@ -110,9 +113,8 @@ def fedavg(updates, global_params, mu=0.01):
 
 def add_dp_noise(params):
     """
-    Differential Privacy — Gaussian noise mechanism.
-    Clips gradients then adds calibrated noise.
-    Provides formal (ε, δ)-DP guarantee.
+    Apply heuristic parameter clipping and Gaussian noise.
+    This does not provide a formal (ε, δ)-DP guarantee.
     """
     noisy = []
     for p in params:
@@ -278,13 +280,13 @@ def main():
 
     history = {
         "round": [], "acc": [], "f1": [],
-        "bin_acc": [], "bin_f1": [], "epsilon": []
+        "bin_acc": [], "bin_f1": [], "noise_indicator": []
     }
     epsilon = 0.0
 
     with open(f"{RESULT_DIR}/fl_log.txt", "w") as f:
         f.write("Round,Accuracy,F1,BinAcc,BinF1,"
-                "DP_Epsilon\n")
+                "Heuristic_Noise_Indicator\n")
 
     for rnd in range(1, NUM_ROUNDS + 1):
         print(f"\n{'='*50}")
@@ -328,15 +330,15 @@ def main():
             global_model, X_test, y_test
         )
 
-        print(f"\n  🔒 DP ε = {epsilon:.4f} "
-              f"(lower = stronger privacy)")
+        print(f"\n  Heuristic noise indicator (not DP ε): "
+              f"{epsilon:.4f}")
 
         history["round"].append(rnd)
         history["acc"].append(acc)
         history["f1"].append(f1)
         history["bin_acc"].append(bin_acc)
         history["bin_f1"].append(bin_f1)
-        history["epsilon"].append(epsilon)
+        history["noise_indicator"].append(epsilon)
 
         with open(f"{RESULT_DIR}/fl_log.txt", "a") as f:
             f.write(f"{rnd},{acc:.4f},{f1:.4f},"
@@ -358,8 +360,8 @@ def main():
           f"{history['bin_acc'][-1]*100:.2f}%")
     print(f"   Weighted F1          : "
           f"{history['f1'][-1]*100:.2f}%")
-    print(f"   Final DP ε           : "
-          f"{history['epsilon'][-1]:.4f}")
+    print(f"   Heuristic noise indicator (not DP ε): "
+          f"{history['noise_indicator'][-1]:.4f}")
     print("="*60)
 
 

@@ -12,22 +12,23 @@ import torch.nn as nn
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
-def _resolve_dir(external_path: str, local_name: str) -> str:
-    """Prefer C:\\ids_project when readable, otherwise fall back to workspace-local storage."""
-    if os.path.isdir(external_path):
-        try:
-            os.listdir(external_path)
-            return external_path
-        except PermissionError:
-            pass
+def _resolve_dir(local_name: str, env_name: str) -> str:
+    """Resolve an explicit artifact path or a workspace-local default."""
+    configured_path = os.getenv(env_name)
+    if configured_path:
+        path = os.path.abspath(configured_path)
+        os.makedirs(path, exist_ok=True)
+        return path
+
     local_path = os.path.join(BASE_DIR, local_name)
     os.makedirs(local_path, exist_ok=True)
     return local_path
 
 
-DATA_DIR = _resolve_dir(r"C:\ids_project\data", "data")
-MODEL_DIR = _resolve_dir(r"C:\ids_project\models", "models_store")
-RESULT_DIR = _resolve_dir(r"C:\ids_project\results", "results")
+RAW_DATA_DIR = _resolve_dir("raw_data", "COGNISHIELD_RAW_DATA_DIR")
+DATA_DIR = _resolve_dir("data", "COGNISHIELD_DATA_DIR")
+MODEL_DIR = _resolve_dir("models", "COGNISHIELD_MODEL_DIR")
+RESULT_DIR = _resolve_dir("results", "COGNISHIELD_RESULT_DIR")
 DB_DIR = os.path.join(BASE_DIR, "database")
 os.makedirs(DB_DIR, exist_ok=True)
 
@@ -185,12 +186,9 @@ def load_fl_classifier() -> Tuple[IDSNet, bool]:
     weights_path = os.path.join(MODEL_DIR, "fl_global_model.pth")
     loaded_pretrained = False
     if os.path.exists(weights_path):
-        try:
-            state = torch.load(weights_path, map_location="cpu", weights_only=True)
-            model.load_state_dict(state, strict=True)
-            loaded_pretrained = True
-        except Exception:
-            pass
+        state = torch.load(weights_path, map_location="cpu", weights_only=True)
+        model.load_state_dict(state, strict=True)
+        loaded_pretrained = True
     model.eval()
     return model, loaded_pretrained
 

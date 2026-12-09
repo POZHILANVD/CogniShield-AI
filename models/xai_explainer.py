@@ -14,15 +14,18 @@ import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 import warnings
+import sys
 warnings.filterwarnings('ignore')
+
+PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if PROJECT_ROOT not in sys.path:
+    sys.path.insert(0, PROJECT_ROOT)
+from core.config import DATA_DIR, MODEL_DIR, RESULT_DIR
 
 print("="*60)
 print("  XAI Module — SHAP + LIME Explainability")
 print("="*60)
 
-DATA_DIR   = r"C:\ids_project\data"
-MODEL_DIR  = r"C:\ids_project\models"
-RESULT_DIR = r"C:\ids_project\results"
 os.makedirs(f"{RESULT_DIR}/xai", exist_ok=True)
 
 # ── Load artifacts ───────────────────────────────────────────

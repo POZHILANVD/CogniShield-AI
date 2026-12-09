@@ -122,10 +122,10 @@ export default function App() {
 
   const tabs: { key: TabKey; label: string; icon: React.ReactNode }[] = [
     { key: "predict", label: "Dataset Prediction & XAI", icon: <Upload className="h-4 w-4" /> },
-    { key: "stream", label: "Live WebSocket Stream", icon: <Radio className="h-4 w-4" /> },
+    { key: "stream", label: "Sample Replay Stream", icon: <Radio className="h-4 w-4" /> },
     { key: "graph", label: "GNN & Attack Graph", icon: <Network className="h-4 w-4" /> },
     { key: "algorithms", label: "DQN RL & Algorithms", icon: <Cpu className="h-4 w-4" /> },
-    { key: "federated", label: "Federated Multi-Agent", icon: <Brain className="h-4 w-4" /> },
+    { key: "federated", label: "Federated Learning Demo", icon: <Brain className="h-4 w-4" /> },
   ];
 
   return (
@@ -154,6 +154,16 @@ export default function App() {
               ))}
           </div>
         </header>
+
+        {overview && (
+          <aside className="rounded-xl border border-amber-500/40 bg-amber-950/30 px-4 py-3 text-sm text-amber-100">
+            <strong>Prototype status:</strong> model {overview.model_status}; preprocessing{" "}
+            {overview.preprocessing_status}; reference input {overview.reference_data_mode}.{" "}
+            {overview.model_status === "ready_for_research_evaluation"
+              ? "Research results still require independent validation."
+              : "Predictions are demo-only and are not validated threat detections."}
+          </aside>
+        )}
 
         {/* Navigation Tabs */}
         <nav className="flex flex-wrap gap-2">
@@ -267,7 +277,7 @@ export default function App() {
                 {/* XAI Inspector Panel */}
                 <div className="rounded-xl border border-cyber-border bg-cyber-card p-5 space-y-4">
                   <h3 className="text-sm font-bold uppercase tracking-wider text-sky-400">
-                    Real-Time SHAP & LIME Explanation
+                    Integrated Gradients & LIME Explanation
                   </h3>
                   {selectedPred ? (
                     <>
@@ -276,14 +286,14 @@ export default function App() {
                         <div className="mt-1 text-base font-bold text-white">{selectedPred.predicted_attack}</div>
                         <div className="text-slate-300">{selectedPred.responsible_agent}</div>
                       </div>
-                      {selectedPred.shap_top_features.length > 0 && (
+                      {selectedPred.feature_attributions.length > 0 && (
                         <Bar
                           data={{
-                            labels: selectedPred.shap_top_features.map((f) => f.feature),
+                            labels: selectedPred.feature_attributions.map((f) => f.feature),
                             datasets: [
                               {
-                                label: "|SHAP Attribution|",
-                                data: selectedPred.shap_top_features.map((f) => f.abs_importance),
+                                label: "|Integrated Gradients attribution|",
+                                data: selectedPred.feature_attributions.map((f) => f.abs_importance),
                                 backgroundColor: "#38bdf8",
                               },
                             ],
@@ -324,8 +334,8 @@ export default function App() {
           <div className="space-y-4 rounded-xl border border-cyber-border bg-cyber-card p-5">
             <div className="flex items-center justify-between">
               <div>
-                <h2 className="text-xl font-bold text-white">Real-Time WebSocket Threat Telemetry</h2>
-                <p className="text-sm text-slate-300">Streams live multi-model predictions over /ws/live-feed.</p>
+                <h2 className="text-xl font-bold text-white">WebSocket Sample Replay</h2>
+                <p className="text-sm text-slate-300">Replays reference/demo rows over /ws/live-feed; this is not live packet capture.</p>
               </div>
               <button
                 onClick={toggleWebSocket}
@@ -334,7 +344,7 @@ export default function App() {
                 }`}
               >
                 <Activity className="h-4 w-4" />
-                {wsConnected ? "Disconnect Stream" : "Connect Live WebSocket"}
+                {wsConnected ? "Disconnect Stream" : "Connect Sample Replay"}
               </button>
             </div>
             <div className="overflow-x-auto">
@@ -375,9 +385,9 @@ export default function App() {
           <div className="space-y-6">
             <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-cyber-border bg-cyber-card p-5">
               <div>
-                <h2 className="text-xl font-bold text-white">Federated Multi-Agent Coordinator (Flower / FedAvg + Secure Masking + DP)</h2>
+                <h2 className="text-xl font-bold text-white">In-Process Federated Learning Demonstration</h2>
                 <p className="text-sm text-slate-300">
-                  5 simulated cybersecurity agents train locally and aggregate encrypted/masked parameter updates.
+                  Five simulated client shards run a local FedAvg round. Updates are not encrypted and no formal privacy guarantee is provided.
                 </p>
               </div>
               <button
@@ -431,15 +441,15 @@ export default function App() {
               <div className="rounded-xl border border-sky-500/40 bg-cyber-card p-5 space-y-3">
                 <div className="text-sm font-bold text-white">
                   Round #{flRoundResult.round} Complete — {flRoundResult.framework} | Global Digest:{" "}
-                  <span className="font-mono text-sky-400">{flRoundResult.global_model_digest}</span> | Cumulative ε ={" "}
-                  <span className="text-purple-300">{flRoundResult.cumulative_dp_epsilon}</span>
+                  <span className="font-mono text-sky-400">{flRoundResult.global_model_digest}</span>
                 </div>
+                <p className="text-xs text-amber-300">{flRoundResult.privacy_status}</p>
                 <div className="grid grid-cols-1 gap-3 md:grid-cols-5">
                   {flRoundResult.agent_reports.map((rep: any, i: number) => (
                     <div key={i} className="rounded-lg bg-cyber-panel p-3 text-xs">
                       <div className="font-bold text-white">{rep.agent}</div>
                       <div className="mt-1 text-slate-400">Loss: {rep.local_loss}</div>
-                      <div className="font-mono text-[10px] text-emerald-400">Digest: {rep.encrypted_update_digest}</div>
+                      <div className="font-mono text-[10px] text-emerald-400">Update digest: {rep.update_digest}</div>
                     </div>
                   ))}
                 </div>

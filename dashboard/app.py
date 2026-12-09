@@ -12,6 +12,7 @@ import io
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from core.config import DATA_DIR, MODEL_DIR, RESULT_DIR
 import numpy as np
 import pandas as pd
 import streamlit as st
@@ -370,11 +371,6 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
-# ── Base Paths ────────────────────────────────────────────────
-DATA_DIR   = r"C:\ids_project\data"
-MODEL_DIR  = r"C:\ids_project\models"
-RESULT_DIR = r"C:\ids_project\results"
-
 # ── Simulated Multi-Agent Role Mapping ────────────────────────
 AGENT_MAP = {
     "PortScan": "Agent 1 (Endpoint Monitoring Agent)",
@@ -487,7 +483,7 @@ class IDSNet(nn.Module):
 @st.cache_resource
 def load_classifier():
     model_path = os.path.join(MODEL_DIR, "fl_global_model.pth")
-    model = IDSNet(78, 15)
+    model = IDSNet(len(feature_cols), len(classes))
     weights = torch.load(model_path, map_location="cpu", weights_only=True)
     model.load_state_dict(weights, strict=True)
     model.eval()
@@ -504,8 +500,7 @@ def load_artifacts():
     with open(os.path.join(DATA_DIR, "scaler.pkl"), "rb") as f:
         scaler = pickle.load(f)
 
-    with open(os.path.join(MODEL_DIR, "model_config.pkl"), "rb") as f:
-        config = pickle.load(f)
+    config = {"input_size": len(feature_cols)}
 
     shap_summary = None
     shap_path = os.path.join(RESULT_DIR, "xai_fl", "feature_summary.pkl")
@@ -534,6 +529,24 @@ def load_test_data():
     y = np.load(os.path.join(DATA_DIR, "y_test.npy"), mmap_mode="r")
     return X, y
 
+required_artifacts = [
+    os.path.join(DATA_DIR, "classes.txt"),
+    os.path.join(DATA_DIR, "feature_cols.pkl"),
+    os.path.join(DATA_DIR, "scaler.pkl"),
+    os.path.join(DATA_DIR, "X_test.npy"),
+    os.path.join(DATA_DIR, "y_test.npy"),
+    os.path.join(MODEL_DIR, "fl_global_model.pth"),
+]
+missing_artifacts = [path for path in required_artifacts if not os.path.isfile(path)]
+if missing_artifacts:
+    st.error(
+        "The Streamlit research dashboard needs dataset and trained-model artifacts. "
+        "Run `python preprocess.py` and `python federated_train.py` first. Missing: "
+        + ", ".join(os.path.relpath(path) for path in missing_artifacts),
+        title="Setup required",
+    )
+    st.stop()
+
 classes, feature_cols, scaler, config, shap_summary, fl_log, test_errors, y_true_bin = load_artifacts()
 
 # ── Sidebar ───────────────────────────────────────────────────
@@ -554,13 +567,20 @@ with st.sidebar:
     )
     st.markdown("---")
 
-    st.markdown("### 📊 Federated Model Stats")
+    st.markdown("### 📊 Model and run status")
     st.markdown(f"**Architecture:** Deep IDSNet (3 hidden layers)")
     st.markdown(f"**Input Features:** `{config['input_size']}`")
     st.markdown(f"**Attack Classes:** `{len(classes)}`")
     if fl_log is not None and not fl_log.empty:
-        st.markdown(f"**FL Accuracy:** `{float(fl_log['Accuracy'].iloc[-1]) * 100:.2f}%`")
-        st.markdown(f"**Privacy Budget (ε):** `{float(fl_log['DP_Epsilon'].iloc[-1]):.6f}`")
+        st.markdown(
+            f"**Last round balanced-test accuracy:** "
+            f"`{float(fl_log['Accuracy'].iloc[-1]) * 100:.2f}%`"
+        )
+        if "Heuristic_Noise_Indicator" in fl_log.columns:
+            st.markdown(
+                "**Parameter-noise indicator (not a DP guarantee):** "
+                f"`{float(fl_log['Heuristic_Noise_Indicator'].iloc[-1]):.6f}`"
+            )
     st.markdown("---")
     st.caption("CogniShield AI Prototype • Python 3.12 • PyTorch • FedAvg")
 
@@ -570,7 +590,11 @@ st.markdown(
     "#### **Explainable Federated Multi-Agent Cyber Threat Prediction System**"
 )
 st.caption(
-    "Detects network intrusions, assesses threat risk levels, explains detections with SHAP, and recommends mitigation actions."
+    "Research prototype for network-flow classification, feature attribution, and response recommendations. Validate results before operational use."
+)
+st.warning(
+    "Federated clients and response policies are simulated locally. "
+    "This prototype does not provide a formal privacy guarantee or live endpoint monitoring."
 )
 st.markdown("---")
 
@@ -578,11 +602,11 @@ st.markdown("---")
 tab_upload, tab_replay, tab_gnn, tab_rl, tab_agents, tab_fl, tab_xai, tab_analysis = st.tabs(
     [
         "📁 Dataset Upload & Threat Prediction",
-        "📡 Test Replay Feed",
+        "📡 Saved Test Replay",
         "🕸️ GNN & Attack Path",
         "⚡ DQN RL & Algorithms",
         "🤖 Multi-Agent Architecture",
-        "📈 Federated Learning & Privacy",
+        "📈 Federated Learning Demo",
         "🔍 Explainable AI (SHAP)",
         "📊 Model Analysis",
     ]
@@ -604,7 +628,7 @@ def load_advanced_engines():
 # TAB 1: DATASET UPLOAD & INSTANT PREDICTION
 # ==============================================================
 with tab_upload:
-    st.markdown("### 📁 Upload Network Traffic Dataset for Real-Time Threat Prediction")
+    st.markdown("### 📁 Upload Network Traffic Dataset for Threat Assessment")
     st.write(
         "Upload any network flow CSV dataset (or load our built-in sample slice) to classify attack types, "
         "compute the Threat Risk Score, attribute detection to the responsible cybersecurity agent, and generate mitigation recommendations."
@@ -623,8 +647,13 @@ with tab_upload:
 
     df_input = None
     source_name = ""
+    if "sample_df" not in st.session_state:
+        st.session_state.sample_df = None
+        st.session_state.sample_source = ""
 
     if uploaded_file is not None:
+        st.session_state.sample_df = None
+        st.session_state.sample_source = ""
         try:
             df_input = pd.read_csv(uploaded_file, low_memory=False)
             source_name = uploaded_file.name
@@ -635,8 +664,13 @@ with tab_upload:
         if os.path.exists(sample_path):
             df_input = pd.read_csv(sample_path)
             source_name = "Built-in Sample (sample_upload_test.csv)"
+            st.session_state.sample_df = df_input
+            st.session_state.sample_source = source_name
         else:
             st.error("Sample file not found on disk.")
+    elif st.session_state.sample_df is not None:
+        df_input = st.session_state.sample_df
+        source_name = st.session_state.sample_source
 
     if df_input is not None:
         st.success(f"Loaded **{len(df_input)} rows** from `{source_name}`")
@@ -645,7 +679,7 @@ with tab_upload:
             render_styled_table(df_input.head(5))
 
         if st.button("🚀 Run CogniShield AI Prediction & Threat Assessment", type="primary"):
-            with st.spinner("Processing network features, running Federated Neural Network, and assessing risks..."):
+            with st.spinner("Processing network features and assessing risks..."):
                 # Clean column headers
                 df_clean = df_input.copy()
                 df_clean.columns = df_clean.columns.str.strip()
@@ -718,7 +752,7 @@ with tab_upload:
                 st.markdown("---")
                 st.markdown("### 🛡️ Threat Assessment Summary")
                 m1, m2, m3, m4 = st.columns(4)
-                m1.metric("📦 Total Packets Analyzed", f"{total_samples:,}")
+                m1.metric("📦 Total Flows Analyzed", f"{total_samples:,}")
                 m2.metric("🚨 Cyber Threats Detected", f"{total_attacks:,}", delta=f"{total_attacks/total_samples*100:.1f}% rate")
                 m3.metric("🔥 Critical Severity Threats", f"{total_critical:,}")
                 m4.metric("✅ Normal (Benign) Traffic", f"{total_safe:,}")
@@ -728,14 +762,14 @@ with tab_upload:
                 with c_chart1:
                     st.markdown("#### 🎯 Threat Detections by Type")
                     det_counts = res_df["Predicted Attack"].value_counts()
-                    fig_det = render_bar_plot(det_counts.index.tolist(), det_counts.values.tolist(), "Detected Attacks by Type", xlabel="Packets", color="#f59e0b")
-                    st.pyplot(fig_det)
+                    fig_det = render_bar_plot(det_counts.index.tolist(), det_counts.values.tolist(), "Predicted Attacks by Type", xlabel="Flows", color="#f59e0b")
+                    st.pyplot(fig_det, alt="Bar chart showing predicted attack counts by type.")
 
                 with c_chart2:
                     st.markdown("#### ⚠️ Severity Breakdown")
                     sev_counts = res_df["Severity Tier"].value_counts()
-                    fig_sev = render_bar_plot(sev_counts.index.tolist(), sev_counts.values.tolist(), "Threats by Severity Tier", xlabel="Packets", color="#ef4444")
-                    st.pyplot(fig_sev)
+                    fig_sev = render_bar_plot(sev_counts.index.tolist(), sev_counts.values.tolist(), "Predicted Flows by Severity Tier", xlabel="Flows", color="#ef4444")
+                    st.pyplot(fig_sev, alt="Bar chart showing predicted flow counts by severity.")
 
                 # Detailed Table
                 st.markdown("### 📋 Detailed Predictions & Mitigation Strategies")
@@ -755,8 +789,8 @@ with tab_upload:
 # TAB 2: TEST REPLAY FEED
 # ==============================================================
 with tab_replay:
-    st.markdown("### 📡 Simulated Real-Time Network Packet Stream")
-    st.caption("Replays saved CICIDS2017 test-set flows and classifies them via the federated model.")
+    st.markdown("### 📡 Saved Test-Set Replay")
+    st.caption("Replays held-out CICIDS2017 flows; this is not live network capture.")
 
     if "replay_index" not in st.session_state:
         st.session_state.replay_index = 0
@@ -766,7 +800,7 @@ with tab_replay:
 
     col_btn1, col_btn2 = st.columns([1, 4])
     with col_btn1:
-        step_feed = st.button("▶️ Process Next 5 Packets", type="primary")
+        step_feed = st.button("▶️ Process Next 5 Flows", type="primary")
 
     if step_feed:
         X_test, y_test = load_test_data()
@@ -810,15 +844,15 @@ with tab_replay:
 
     # Metrics
     rm1, rm2, rm3 = st.columns(3)
-    rm1.metric("Packets Processed", f"{st.session_state.replay_total:,}")
+    rm1.metric("Flows Processed", f"{st.session_state.replay_total:,}")
     rm2.metric("Attacks Detected", f"{st.session_state.replay_attacks:,}")
     rate_val = (st.session_state.replay_attacks / max(st.session_state.replay_total, 1)) * 100
-    rm3.metric("Attack Detection Rate", f"{rate_val:.1f}%")
+    rm3.metric("Predicted Attack Share", f"{rate_val:.1f}%")
 
     if st.session_state.replay_events:
         render_styled_table(pd.DataFrame(st.session_state.replay_events))
     else:
-        st.info("Click 'Process Next 5 Packets' to stream network packets through the detection engine.")
+        st.info("Click 'Process Next 5 Flows' to replay saved test-set flows through the detection engine.")
 
 # ==============================================================
 # TAB 3: MULTI-AGENT ARCHITECTURE
@@ -859,9 +893,9 @@ with tab_agents:
     st.markdown("---")
     st.markdown("#### 🔄 Federated Collaboration (FedAvg)")
     st.write(
-        "Each agent trains independently on its partition of network traffic, preserving strict privacy. "
-        "During federated synchronization rounds, agents transmit **only model weight deltas** to the central coordinator. "
-        "The coordinator averages the updates using Federated Averaging (**FedAvg**):"
+        "The local experiment partitions data among simulated clients and averages model parameters in one process. "
+        "It is not a multi-organization deployment, does not encrypt updates, and does not provide a formal privacy guarantee. "
+        "The coordinator uses Federated Averaging (**FedAvg**):"
     )
     st.latex(r"W_{global} = \sum_{k=1}^{K} \frac{n_k}{N} W_k")
 
@@ -869,21 +903,30 @@ with tab_agents:
 # TAB 4: FL TRAINING & PRIVACY
 # ==============================================================
 with tab_fl:
-    st.markdown("### 📈 Federated Learning Training Progress & Differential Privacy")
+    st.markdown("### 📈 Federated Learning Training Progress")
     if fl_log is not None and not fl_log.empty:
         c_fl1, c_fl2 = st.columns(2)
         with c_fl1:
             st.markdown("#### Global Model Accuracy per Round")
             fig_acc = render_line_plot(fl_log["Round"], fl_log["Accuracy"], "Accuracy vs Round", xlabel="FL Round", ylabel="Accuracy", color="#38bdf8")
-            st.pyplot(fig_acc)
+            st.pyplot(fig_acc, alt="Line chart of balanced held-out test accuracy by federated training round.")
         with c_fl2:
             st.markdown("#### Binary F1-Score per Round")
             fig_f1 = render_line_plot(fl_log["Round"], fl_log["F1"], "Binary F1-Score vs Round", xlabel="FL Round", ylabel="F1-Score", color="#10b981")
-            st.pyplot(fig_f1)
+            st.pyplot(fig_f1, alt="Line chart of binary F1 score by federated training round.")
 
-        st.markdown("#### Cumulative Differential Privacy Budget (ε)")
-        fig_eps = render_line_plot(fl_log["Round"], fl_log["DP_Epsilon"], "Cumulative Epsilon (ε) Budget", xlabel="FL Round", ylabel="Reported ε", color="#a855f7", fill=True)
-        st.pyplot(fig_eps)
+        if "Heuristic_Noise_Indicator" in fl_log.columns:
+            st.caption("The plotted value is a parameter-noise indicator, not a differential-privacy epsilon.")
+            fig_noise = render_line_plot(
+                fl_log["Round"],
+                fl_log["Heuristic_Noise_Indicator"],
+                "Heuristic Parameter Noise by Round",
+                xlabel="Training round",
+                ylabel="Noise indicator",
+                color="#a855f7",
+                fill=True,
+            )
+            st.pyplot(fig_noise, alt="Line chart of the heuristic parameter-noise indicator by training round.")
 
         st.markdown("#### 📋 Round-by-Round Training Audit Log")
         render_styled_table(fl_log)
@@ -896,8 +939,8 @@ with tab_fl:
 with tab_xai:
     st.markdown("### 🔍 Explainable AI (XAI) via SHAP")
     st.write(
-        "CogniShield AI utilizes SHAP (SHapley Additive exPlanations) to provide mathematical transparency "
-        "behind why particular network traffic was flagged as malicious."
+        "These SHAP plots are optional outputs from the standalone analysis script. "
+        "They provide feature attributions for the analyzed model and data, not a guarantee that predictions are correct."
     )
 
     x1, x2 = st.columns(2)
@@ -905,7 +948,11 @@ with tab_xai:
         st.markdown("#### Global Feature Importance")
         shap_glob = os.path.join(RESULT_DIR, "xai_fl", "shap_global_importance.png")
         if os.path.exists(shap_glob):
-            st.image(shap_glob, use_container_width=True)
+            st.image(
+                shap_glob,
+                alt="Global SHAP feature-importance plot generated by the standalone analysis.",
+                width="stretch",
+            )
         else:
             st.info("Global SHAP importance visualization not found.")
 
@@ -913,7 +960,11 @@ with tab_xai:
         st.markdown("#### Single-Sample Feature Attribution")
         shap_single = os.path.join(RESULT_DIR, "xai_fl", "shap_single_explanation.png")
         if os.path.exists(shap_single):
-            st.image(shap_single, use_container_width=True)
+            st.image(
+                shap_single,
+                alt="Single-sample SHAP attribution plot generated by the standalone analysis.",
+                width="stretch",
+            )
         else:
             st.info("Single sample explanation not found.")
 
@@ -924,7 +975,7 @@ with tab_xai:
         feat_names = [f[0] for f in top_feats]
         feat_scores = [f[1] for f in top_feats]
         fig_shap = render_bar_plot(feat_names, feat_scores, "Top SHAP Feature Importances", xlabel="Mean |SHAP Value|", color="#06b6d4")
-        st.pyplot(fig_shap)
+        st.pyplot(fig_shap, alt="Bar chart of the top global SHAP feature-importance values.")
 
 # ==============================================================
 # TAB 6: MODEL ANALYSIS & ANOMALY DETECTION
@@ -932,8 +983,8 @@ with tab_xai:
 with tab_analysis:
     st.markdown("### 📊 Model Analysis & Unsupervised Anomaly Detection")
     st.write(
-        "In addition to the multi-class classifier, CogniShield incorporates an **LSTM Autoencoder** "
-        "trained strictly on benign traffic to identify novel or zero-day anomalies based on reconstruction error."
+        "This section displays optional artifacts from the standalone LSTM autoencoder experiment. "
+        "They are not part of the current classifier inference path and do not establish zero-day detection."
     )
 
     an1, an2 = st.columns(2)
@@ -941,13 +992,21 @@ with tab_analysis:
         st.markdown("#### Reconstruction Error Distribution")
         err_img = os.path.join(RESULT_DIR, "error_distribution.png")
         if os.path.exists(err_img):
-            st.image(err_img, use_container_width=True)
+            st.image(
+                err_img,
+                alt="Reconstruction-error distribution from the standalone autoencoder experiment.",
+                width="stretch",
+            )
 
     with an2:
         st.markdown("#### Autoencoder Training Loss Convergence")
         loss_img = os.path.join(RESULT_DIR, "training_loss.png")
         if os.path.exists(loss_img):
-            st.image(loss_img, use_container_width=True)
+            st.image(
+                loss_img,
+                alt="Training-loss curve from the standalone autoencoder experiment.",
+                width="stretch",
+            )
 
     if test_errors is not None and y_true_bin is not None:
         benign_errs = test_errors[y_true_bin == 0]
@@ -962,14 +1021,18 @@ with tab_analysis:
         if len(benign_errs) > 0 and np.mean(benign_errs) > 0:
             sep = np.mean(attack_errs) / np.mean(benign_errs)
             s4.metric("Signal Separation", f"{sep:.1f}x")
-            st.success(f"Attacks exhibit a **{sep:.1f}x higher reconstruction error** than normal flows, enabling zero-day anomaly isolation.")
+            st.info(
+                f"Available artifacts show a {sep:.1f}x ratio of mean attack to benign reconstruction error. "
+                "This descriptive result is not a validated zero-day benchmark."
+            )
 
 # ==============================================================
 # TAB 7: GNN & DIJKSTRA ATTACK PATH
 # ==============================================================
 with tab_gnn:
-    st.markdown("### 🕸️ Graph Neural Network (GNN) Propagation & Dijkstra Attack Path")
-    st.write("Models lateral movement propagation across enterprise assets and computes shortest attacker paths using Dijkstra + BFS/DFS.")
+    st.markdown("### 🕸️ Synthetic GCN Topology Demo & Dijkstra Attack Path")
+    st.caption("The GCN is trained on synthetic topology dynamics; this demo is not evaluated on real enterprise attack paths.")
+    st.write("Explore risk propagation over a built-in sample topology and compute a shortest path using Dijkstra.")
     gnn_eng, _, _, _, _, _ = load_advanced_engines()
     g_col1, g_col2 = st.columns(2)
     with g_col1:
@@ -997,6 +1060,7 @@ with tab_rl:
     _, _, _, dqn_eng, _, fl_coord = load_advanced_engines()
 
     st.markdown("#### 1. Reinforcement Learning (DQN) Adaptive Response")
+    st.caption("The policy is trained on synthetic scenarios at startup. Recommendations are demonstrations and require human review.")
     rc1, rc2, rc3 = st.columns(3)
     sev_in = rc1.slider("Threat Severity", 0.0, 1.0, 0.85, 0.05)
     conf_in = rc2.slider("Model Confidence", 0.5, 1.0, 0.92, 0.02)
@@ -1027,7 +1091,11 @@ with tab_rl:
         render_styled_table(pd.DataFrame(dp_out["ordered_response_plan"]))
 
     st.markdown("---")
-    if st.button("🔄 Simulate Live 5-Agent Federated Round (FedAvg + DP)"):
+    if st.button("🔄 Simulate In-Process 5-Client FedAvg Round"):
         fl_res = fl_coord.run_federated_round()
-        st.success(f"Round #{fl_res['round']} aggregated via {fl_res['framework']} | Global Digest: `{fl_res['global_model_digest']}` | Cumulative ε: `{fl_res['cumulative_dp_epsilon']}`")
+        st.info(
+            f"Round #{fl_res['round']} completed via {fl_res['framework']} | "
+            f"Global digest: `{fl_res['global_model_digest']}`"
+        )
+        st.warning(fl_res["privacy_status"])
         render_styled_table(pd.DataFrame(fl_res["agent_reports"]))

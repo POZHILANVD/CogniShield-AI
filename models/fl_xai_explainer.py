@@ -1,4 +1,5 @@
 import os
+import sys
 import pickle
 import numpy as np
 import torch
@@ -6,14 +7,17 @@ import torch.nn as nn
 import shap
 import matplotlib.pyplot as plt
 
+PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if PROJECT_ROOT not in sys.path:
+    sys.path.insert(0, PROJECT_ROOT)
+from core.config import DATA_DIR, MODEL_DIR, RESULT_DIR
+
 
 # ============================================================
 # 1. PATHS
 # ============================================================
 
-DATA_DIR = r"C:\ids_project\data"
-MODEL_DIR = r"C:\ids_project\models"
-RESULT_DIR = r"C:\ids_project\results\xai_fl"
+RESULT_DIR = os.path.join(RESULT_DIR, "xai_fl")
 
 os.makedirs(RESULT_DIR, exist_ok=True)
 

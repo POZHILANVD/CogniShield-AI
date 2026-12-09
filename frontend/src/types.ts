@@ -1,6 +1,6 @@
-export interface ShapFeature {
+export interface FeatureAttribution {
   feature: string;
-  shap_attribution: number;
+  feature_attribution: number;
   abs_importance: number;
   scaled_value: number;
   direction: string;
@@ -14,6 +14,7 @@ export interface LimeRule {
 
 export interface PredictionRecord {
   sample_id: number;
+  prediction_mode: "research_model" | "demo_only";
   predicted_attack: string;
   confidence: number;
   transformer_prediction: string;
@@ -26,7 +27,7 @@ export interface PredictionRecord {
   rule_mitigation: string;
   dqn_action: string;
   dqn_action_label: string;
-  shap_top_features: ShapFeature[];
+  feature_attributions: FeatureAttribution[];
   lime_rules?: LimeRule[];
   timestamp?: string;
   stream_seq?: number;
@@ -64,9 +65,12 @@ export interface AttackPathResult {
 
 export interface OverviewResponse {
   system: string;
+  model_status: string;
+  preprocessing_status: string;
+  reference_data_mode: string;
   storage_backends: Record<string, string>;
   models_active: Record<string, string>;
   agents: { id: number; name: string; specialty: string; samples: number }[];
-  fl_history: { Round: number; Accuracy: number; F1: number; DP_Epsilon: number }[];
+  fl_history: { Round: number; Accuracy: number; F1: number; Heuristic_Noise_Indicator?: number }[];
 }
 

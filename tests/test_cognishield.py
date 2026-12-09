@@ -83,16 +83,29 @@ class TestCogniShieldAI(unittest.TestCase):
         self.assertEqual(res["round"], 1)
         self.assertEqual(res["participating_agents"], 5)
         self.assertEqual(len(res["agent_reports"]), 5)
+        self.assertEqual(res["data_mode"], "synthetic_demo")
+        self.assertIn("No formal", res["privacy_status"])
+        self.assertNotIn("cumulative_dp_epsilon", res)
+
+    def test_federated_round_rejects_unlabeled_client_data(self):
+        fl = MultiAgentFLCoordinator(input_size=78, num_classes=15)
+        X = np.zeros((30, 78), dtype=np.float32)
+        with self.assertRaisesRegex(ValueError, "both be provided"):
+            fl.run_federated_round(X_batch=X)
 
     def test_api_handlers(self):
         self.assertEqual(health()["status"], "online")
         self.assertIn("models_active", get_overview())
         sample = predict_builtin_sample()
         self.assertGreater(sample["total_rows_analyzed"], 0)
+        self.assertIn(
+            sample["predictions"][0]["prediction_mode"],
+            {"research_model", "demo_only"},
+        )
         topo = get_graph_topology()
         self.assertIn("shortest_attack_path", topo["attack_path_analysis"])
         xai = explain_sample_index(0)
-        self.assertGreater(len(xai["shap_top_features"]), 0)
+        self.assertGreater(len(xai["feature_attributions"]), 0)
         self.assertGreater(len(xai["lime_rules"]), 0)
         algos = run_all_algorithms(AlgoRequest())
         self.assertIn("genetic_algorithm", algos)

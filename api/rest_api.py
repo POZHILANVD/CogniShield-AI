@@ -4,14 +4,15 @@ Serves:
 - Multi-model inference (FL IDSNet, Temporal Transformer, Isolation Forest, Autoencoder threshold)
 - GNN Attack Propagation & Dijkstra / BFS / DFS Attack Path Analysis
 - Deep Q-Network (DQN) Adaptive Response Recommendations
-- Real-time SHAP & LIME Explainability
+- Integrated Gradients and LIME explainability
 - Genetic Algorithm, Bayesian Optimization, Dynamic Programming Solvers
-- Live Federated Multi-Agent Rounds (FedAvg + Secure Masking + DP)
+- In-process synthetic FedAvg demonstration rounds (not secure aggregation or formal DP)
 - WebSocket Real-Time Telemetry Stream (/ws/live-feed)
 """
 
 import asyncio
 import io
+import logging
 import os
 from datetime import datetime
 from typing import Any, Dict, List, Optional
@@ -35,6 +36,7 @@ from core.config import (
     AGENT_MAP,
     BASE_DIR,
     MITIGATION_ACTIONS,
+    MODEL_DIR,
     RESULT_DIR,
     SEVERITY_LEVELS,
     calculate_threat_score,
@@ -51,6 +53,8 @@ from models.isolation_forest_ids import IsolationForestEngine
 from models.transformer_ids import TransformerIDSEngine
 from models.xai_engine import RealTimeXAIEngine
 
+logger = logging.getLogger(__name__)
+
 # ── Initialize Core Models & Engines ──────────────────────────────────
 classes = load_classes()
 feature_cols = load_feature_cols()
@@ -58,10 +62,21 @@ scaler = load_scaler()
 model_config = load_model_config()
 ids_model, ids_pretrained = load_fl_classifier()
 storage = CogniShieldStorage()
+preprocessing_ready = (
+    scaler is not None
+    and getattr(scaler, "n_features_in_", len(feature_cols)) == len(feature_cols)
+)
+model_status = (
+    "ready_for_research_evaluation"
+    if ids_pretrained and preprocessing_ready
+    else "demo_only_missing_model_or_preprocessing"
+)
+prediction_mode = "research_model" if model_status == "ready_for_research_evaluation" else "demo_only"
 
 # Load sample reference data for fast model calibration & replay
 SAMPLE_CSV_PATH = os.path.join(BASE_DIR, "sample_upload_test.csv")
 _ref_X_scaled: Optional[np.ndarray] = None
+_reference_data_mode = "synthetic_demo"
 if os.path.exists(SAMPLE_CSV_PATH):
     try:
         _df_ref = pd.read_csv(SAMPLE_CSV_PATH)
@@ -71,7 +86,9 @@ if os.path.exists(SAMPLE_CSV_PATH):
             if col in _df_ref.columns:
                 _mat[:, i] = pd.to_numeric(_df_ref[col], errors="coerce").fillna(0.0).replace([np.inf, -np.inf], 0.0).values
         _ref_X_scaled = scaler.transform(_mat).astype(np.float32) if scaler is not None else _mat
+        _reference_data_mode = "bundled_csv"
     except Exception:
+        logger.exception("Could not load reference CSV at %s; using synthetic demo data.", SAMPLE_CSV_PATH)
         _ref_X_scaled = None
 
 if _ref_X_scaled is None:
@@ -164,11 +181,12 @@ def _evaluate_batch(X_scaled: np.ndarray, include_xai_first_n: int = 5) -> List[
         sev_norm = sev_weight_norm.get(risk_tier, 0.2)
         dqn_rec = dqn_engine.recommend(sev_norm, conf, anom_comb, propagation_risk=risk_score / 100.0, asset_criticality=0.8)
 
-        xai_top = xai_engine.explain_shap_fast(X_scaled[i], top_k=5) if i < include_xai_first_n else []
+        xai_top = xai_engine.explain_integrated_gradients(X_scaled[i], top_k=5) if i < include_xai_first_n else []
 
         records.append(
             {
                 "sample_id": i + 1,
+                "prediction_mode": prediction_mode,
                 "predicted_attack": pred_label,
                 "confidence": round(conf * 100.0, 2),
                 "transformer_prediction": trans_results[i]["transformer_label"],
@@ -181,7 +199,7 @@ def _evaluate_batch(X_scaled: np.ndarray, include_xai_first_n: int = 5) -> List[
                 "rule_mitigation": MITIGATION_ACTIONS.get(pred_label, "Monitor flow."),
                 "dqn_action": dqn_rec["recommended_action"],
                 "dqn_action_label": dqn_rec["action_label"],
-                "shap_top_features": xai_top,
+                "feature_attributions": xai_top,
             }
         )
     return records
@@ -202,6 +220,9 @@ def health():
     return {
         "status": "online",
         "fl_pretrained_loaded": ids_pretrained,
+        "model_status": model_status,
+        "preprocessing_status": "scaler_loaded" if preprocessing_ready else "scaler_missing_or_feature_mismatch",
+        "reference_data_mode": _reference_data_mode,
         "features": len(feature_cols),
         "classes": len(classes),
         "storage": storage.status(),
@@ -220,24 +241,20 @@ def get_overview():
         except Exception:
             fl_history = []
 
-    if not fl_history:
-        fl_history = [
-            {"Round": 1, "Accuracy": 0.8782, "F1": 0.8663, "DP_Epsilon": 0.000048},
-            {"Round": 5, "Accuracy": 0.9239, "F1": 0.9141, "DP_Epsilon": 0.000242},
-            {"Round": 10, "Accuracy": 0.9453, "F1": 0.9448, "DP_Epsilon": 0.000484},
-        ]
-
     return {
         "system": "CogniShield AI v2.0",
+        "reference_data_mode": _reference_data_mode,
+        "model_status": model_status,
+        "preprocessing_status": "scaler_loaded" if preprocessing_ready else "scaler_missing_or_feature_mismatch",
         "storage_backends": storage.status(),
         "models_active": {
-            "Federated IDSNet (PyTorch)": "Pretrained (90.83% / 94.53% FL)" if ids_pretrained else "Initialized",
-            "LSTM Autoencoder": "Configured (threshold=" + str(round(float(model_config.get("threshold", 1.3286)), 4)) + ")",
-            "Temporal Transformer IDS": transformer_calibration["status"],
-            "Isolation Forest": iforest_calibration["status"],
-            "Attack Propagation GNN": "Active (PyTorch GCN)",
-            "DQN Adaptive Response Agent": "Trained (180 episodes)",
-            "XAI Engine (SHAP + LIME)": "Active",
+            "Federated IDSNet (PyTorch)": "Artifact loaded; metrics not verified" if ids_pretrained else "Initialized; untrained",
+            "LSTM Autoencoder": "Artifact present; not used by API inference" if os.path.exists(os.path.join(MODEL_DIR, "lstm_autoencoder.pth")) else "Not trained",
+            "Temporal Transformer IDS": transformer_calibration["status"] + " on reference/demo data",
+            "Isolation Forest": iforest_calibration["status"] + " on reference/demo data",
+            "Attack Propagation GNN": "Synthetic-topology demonstration",
+            "DQN Adaptive Response Agent": "Trained on simulated scenarios",
+            "XAI Engine": "Integrated Gradients + LIME",
         },
         "agents": AGENT_PROFILES,
         "fl_history": fl_history,
@@ -294,7 +311,7 @@ def predict_builtin_sample():
     node_alerts = _derive_node_alerts(predictions)
     topology = gnn_engine.predict_topology_risk(node_alerts)
     return {
-        "filename": "sample_upload_test.csv",
+        "filename": "sample_upload_test.csv" if _reference_data_mode == "bundled_csv" else "synthetic-demo-data",
         "total_rows_analyzed": len(predictions),
         "attacks_detected": attack_count,
         "critical_threats": critical_count,
@@ -368,8 +385,8 @@ def run_all_algorithms(req: AlgoRequest):
 
 @app.post("/api/fl/round", tags=["Federated Learning"])
 def simulate_fl_round():
-    """Run one live 5-agent Federated Averaging + Secure Masking + Differential Privacy round."""
-    return fl_coordinator.run_federated_round(_ref_X_scaled)
+    """Run one synthetic in-process FedAvg demonstration round."""
+    return fl_coordinator.run_federated_round()
 
 
 @app.websocket("/ws/live-feed")

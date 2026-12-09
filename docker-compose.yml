@@ -4,9 +4,9 @@ services:
   postgres:
     image: postgres:16-alpine
     environment:
-      POSTGRES_DB: cognishield
-      POSTGRES_USER: cognishield
-      POSTGRES_PASSWORD: cognishield_password
+      POSTGRES_DB: ${POSTGRES_DB:-cognishield}
+      POSTGRES_USER: ${POSTGRES_USER:-cognishield}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
     ports:
       - "5432:5432"
     volumes:
@@ -20,7 +20,7 @@ services:
   neo4j:
     image: neo4j:5-community
     environment:
-      NEO4J_AUTH: neo4j/cognishield
+      NEO4J_AUTH: ${NEO4J_USER:-neo4j}/${NEO4J_PASSWORD:?Set NEO4J_PASSWORD in .env}
     ports:
       - "7474:7474"
       - "7687:7687"
@@ -32,11 +32,14 @@ services:
       context: .
       dockerfile: Dockerfile.backend
     environment:
-      POSTGRES_URL: postgresql://cognishield:cognishield_password@postgres:5432/cognishield
+      POSTGRES_URL: postgresql://${POSTGRES_USER:-cognishield}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-cognishield}
       REDIS_URL: redis://redis:6379/0
       NEO4J_URI: bolt://neo4j:7687
-      NEO4J_USER: neo4j
-      NEO4J_PASSWORD: cognishield
+      NEO4J_USER: ${NEO4J_USER:-neo4j}
+      NEO4J_PASSWORD: ${NEO4J_PASSWORD:?Set NEO4J_PASSWORD in .env}
+      COGNISHIELD_SENDER_EMAIL: ${COGNISHIELD_SENDER_EMAIL:-}
+      COGNISHIELD_SENDER_PASSWORD: ${COGNISHIELD_SENDER_PASSWORD:-}
+      COGNISHIELD_RECEIVER_EMAIL: ${COGNISHIELD_RECEIVER_EMAIL:-}
     ports:
       - "8000:8000"
     depends_on:

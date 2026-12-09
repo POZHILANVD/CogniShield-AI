@@ -14,19 +14,22 @@ import torch
 import torch.nn as nn
 import numpy as np
 import os
+import sys
 import pickle
 import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 from sklearn.metrics import classification_report, roc_auc_score
 
+PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if PROJECT_ROOT not in sys.path:
+    sys.path.insert(0, PROJECT_ROOT)
+from core.config import DATA_DIR, MODEL_DIR, RESULT_DIR
+
 print("="*60)
 print("  LSTM Autoencoder — Anomaly Detection Model")
 print("="*60)
 
-DATA_DIR   = r"C:\ids_project\data"
-MODEL_DIR  = r"C:\ids_project\models"
-RESULT_DIR = r"C:\ids_project\results"
 os.makedirs(MODEL_DIR, exist_ok=True)
 
 os.makedirs(RESULT_DIR, exist_ok=True)

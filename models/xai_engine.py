@@ -36,8 +36,8 @@ class RealTimeXAIEngine:
             logits = self.model(x_t)
             return torch.softmax(logits, dim=-1).numpy()
 
-    def explain_shap_fast(self, x_scaled: np.ndarray, top_k: int = 8) -> List[Dict]:
-        """Compute Integrated Gradients (exact game-theoretic Aumann-Shapley path attribution for PyTorch)."""
+    def explain_integrated_gradients(self, x_scaled: np.ndarray, top_k: int = 8) -> List[Dict]:
+        """Compute Integrated Gradients feature attributions for the predicted class."""
         x_t = torch.tensor(x_scaled.reshape(1, -1), dtype=torch.float32)
         baseline = torch.tensor(np.mean(self.background, axis=0, keepdims=True), dtype=torch.float32)
 
@@ -65,7 +65,7 @@ class RealTimeXAIEngine:
             results.append(
                 {
                     "feature": self.feature_names[idx] if idx < len(self.feature_names) else f"Feature_{idx}",
-                    "shap_attribution": round(val, 5),
+                    "feature_attribution": round(val, 5),
                     "abs_importance": round(abs(val), 5),
                     "scaled_value": round(float(x_scaled[idx]), 4),
                     "direction": "Increases Attack Risk" if val >= 0 else "Supports Benign",

@@ -15,15 +15,16 @@ from collections import defaultdict
 import threading
 import time
 
-sys.path.append(r"C:\ids_project")
+PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, PROJECT_ROOT)
 from database.attack_logger import (
     get_attack_summary, get_top_sources, get_stats
 )
 
 # ── CONFIG — Update these ────────────────────────────────────
-SENDER_EMAIL    = "smahalakshmi2004mjm@gmail.com"
-SENDER_PASSWORD = "agot dzip xoif bprj"  # Gmail App Password
-RECEIVER_EMAIL  = "admin@gmail.com"
+SENDER_EMAIL    = os.getenv("COGNISHIELD_SENDER_EMAIL", "")
+SENDER_PASSWORD = os.getenv("COGNISHIELD_SENDER_PASSWORD", "")
+RECEIVER_EMAIL  = os.getenv("COGNISHIELD_RECEIVER_EMAIL", "")
 
 # Alert settings
 CRITICAL_COOLDOWN = 10 * 60    # 10 mins between critical alerts
@@ -59,13 +60,17 @@ def get_severity(attack_type):
 _last_critical_alert = {}   # attack_type → timestamp
 _digest_buffer       = []   # list of attack dicts
 _digest_lock         = threading.Lock()
-_email_enabled       = True
+_email_enabled       = bool(SENDER_EMAIL and SENDER_PASSWORD and RECEIVER_EMAIL)
 
 def _send_email(subject, html_body, text_body):
     """Core email sending function."""
     if not _email_enabled:
-        print(f"  [ALERT] {subject} (email disabled)")
-        return
+        print(
+            f"  [ALERT] {subject} (email not sent; configure "
+            "COGNISHIELD_SENDER_EMAIL, COGNISHIELD_SENDER_PASSWORD, "
+            "and COGNISHIELD_RECEIVER_EMAIL)"
+        )
+        return False
 
     try:
         msg            = MIMEMultipart("alternative")
@@ -239,7 +244,7 @@ def send_critical_alert(attack_type, src_ip,
       <p style="margin:0;color:#0ea5e9;font-size:12px;">
         Detected by LSTM Autoencoder |
         FL trained across 5 organizations |
-        DP ε=0.000484
+        Research prototype — privacy guarantees not established
       </p>
     </div>
   </div>
@@ -453,7 +458,7 @@ def send_digest():
   <div style="margin-top:15px;text-align:center;
               color:#64748b;font-size:11px;">
     AI-Powered IDS | FL across 5 orgs |
-    DP ε=0.000484 | SHAP+LIME Explainability
+    Research prototype | Integrated Gradients + LIME Explainability
   </div>
 
 </body>
@@ -547,10 +552,9 @@ def test_alerts():
     send_digest()
 
     print("\n✅ Alert system working!")
-    print("\nTo enable real emails:")
-    print("  1. Update SENDER_EMAIL and SENDER_PASSWORD")
-    print("  2. Set _email_enabled = True")
-    print("  3. Call start_digest_scheduler() on startup")
+    print("\nConfigure the COGNISHIELD_SENDER_EMAIL,")
+    print("COGNISHIELD_SENDER_PASSWORD, and COGNISHIELD_RECEIVER_EMAIL")
+    print("environment variables to enable email alerts.")
 
 
 if __name__ == "__main__":

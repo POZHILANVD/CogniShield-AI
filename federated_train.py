@@ -7,16 +7,18 @@ import torch
 import torch.nn as nn
 import os, warnings
 from sklearn.metrics import accuracy_score, f1_score
+from core.config import DATA_DIR, MODEL_DIR, RESULT_DIR
 
 warnings.filterwarnings('ignore')
+np.random.seed(42)
+torch.manual_seed(42)
 
 print("="*60)
 print("  FL IDS — With Proper Balancing")
 print("="*60)
 
-DATA_DIR   = r"C:\ids_project\data"
-MODEL_DIR  = r"C:\ids_project\models"
-RESULT_DIR = r"C:\ids_project\results"
+os.makedirs(MODEL_DIR, exist_ok=True)
+os.makedirs(RESULT_DIR, exist_ok=True)
 
 with open(f"{DATA_DIR}/classes.txt", encoding="utf-8") as f:
     classes = f.read().strip().split("\n")
@@ -103,10 +105,10 @@ print(f"\n✅ Balanced test: {len(X_test_bal):,} samples")
 input_size    = X_test.shape[1]
 global_model  = IDSNet(input_size, NUM_CLASSES).to(device)
 global_params = get_params(global_model)
-epsilon       = 0.0
+noise_indicator = 0.0
 
 with open(f"{RESULT_DIR}/fl_log.txt", "w") as f:
-    f.write("Round,Accuracy,F1,BinAcc,BinF1,DP_Epsilon\n")
+    f.write("Round,Accuracy,F1,BinAcc,BinF1,Heuristic_Noise_Indicator\n")
 
 for rnd in range(1, NUM_ROUNDS + 1):
     print(f"\n{'='*50}")
@@ -188,11 +190,11 @@ for rnd in range(1, NUM_ROUNDS + 1):
         else:
             avg = [a + p*w for a, p in zip(avg, params)]
 
-    # Add small Gaussian noise as a privacy-enhancing mechanism
+    # This heuristic parameter noise is not a formal differential-privacy mechanism.
     noisy = [(p + np.random.normal(
                   0, 0.00001, p.shape
               )).astype(np.float32) for p in avg]
-    epsilon += 0.00001 * np.sqrt(2 * np.log(1.25/1e-5))
+    noise_indicator += 0.00001
 
     set_params(global_model, noisy)
     global_params = get_params(global_model)
@@ -226,12 +228,12 @@ for rnd in range(1, NUM_ROUNDS + 1):
     print(f"  🎯 Binary:")
     print(f"     Accuracy : {bin_acc*100:.2f}%")
     print(f"     F1-Score : {bin_f1*100:.2f}%")
-    print(f"  🔒 DP ε    : {epsilon:.6f}")
+    print(f"  Heuristic noise indicator (not DP ε): {noise_indicator:.6f}")
 
     with open(f"{RESULT_DIR}/fl_log.txt", "a") as f:
         f.write(f"{rnd},{acc:.4f},{f1:.4f},"
                 f"{bin_acc:.4f},{bin_f1:.4f},"
-                f"{epsilon:.6f}\n")
+                f"{noise_indicator:.6f}\n")
 
 torch.save(global_model.state_dict(),
            f"{MODEL_DIR}/fl_global_model.pth")
@@ -241,5 +243,5 @@ print("✅ COMPLETE!")
 print(f"   Multi-class Accuracy : {acc*100:.2f}%")
 print(f"   Binary Accuracy      : {bin_acc*100:.2f}%")
 print(f"   Binary F1            : {bin_f1*100:.2f}%")
-print(f"   DP ε                 : {epsilon:.6f}")
+print(f"   Heuristic noise indicator (not DP ε): {noise_indicator:.6f}")
 print("="*60)

@@ -11,13 +11,14 @@ from sklearn.metrics import (accuracy_score, f1_score,
 from collections import Counter
 warnings.filterwarnings('ignore')
 
+from core.config import DATA_DIR, MODEL_DIR, RESULT_DIR
+
 print("="*60)
 print("  FL IDS — Final Fixed Version")
 print("="*60)
 
-DATA_DIR   = r"C:\ids_project\data"
-MODEL_DIR  = r"C:\ids_project\models"
-RESULT_DIR = r"C:\ids_project\results"
+os.makedirs(MODEL_DIR, exist_ok=True)
+os.makedirs(RESULT_DIR, exist_ok=True)
 
 with open(f"{DATA_DIR}/classes.txt", encoding="utf-8") as f:
     classes = f.read().strip().split("\n")
@@ -122,7 +123,7 @@ global_params = get_params(global_model)
 epsilon       = 0.0
 
 with open(f"{RESULT_DIR}/fl_log.txt", "w") as f:
-    f.write("Round,Accuracy,F1,BinAcc,BinF1,DP_Epsilon\n")
+    f.write("Round,Accuracy,F1,BinAcc,BinF1,Heuristic_Noise_Indicator\n")
 
 print(f"\n🚀 Starting FL Training ({NUM_ROUNDS} rounds)...")
 
@@ -194,9 +195,9 @@ for rnd in range(1, NUM_ROUNDS + 1):
         else:
             avg = [a + p * w for a, p in zip(avg, params)]
 
-    # Differential Privacy
+    # Heuristic parameter noise; no formal differential-privacy guarantee is computed.
     noisy_params = add_dp_noise(avg)
-    epsilon += 0.001 * np.sqrt(2 * np.log(1.25 / 1e-5))
+    epsilon += 0.001
     set_params(global_model, noisy_params)
     global_params = get_params(global_model)
 
@@ -232,7 +233,7 @@ for rnd in range(1, NUM_ROUNDS + 1):
     print(f"\n  🎯 Binary (Attack vs Normal):")
     print(f"     Accuracy : {bin_acc*100:.2f}%")
     print(f"     F1-Score : {bin_f1*100:.2f}%")
-    print(f"\n  🔒 DP ε = {epsilon:.4f}")
+    print(f"\n  Heuristic noise indicator (not DP ε): {epsilon:.4f}")
 
     with open(f"{RESULT_DIR}/fl_log.txt", "a") as f:
         f.write(f"{rnd},{acc:.4f},{f1:.4f},"
@@ -250,5 +251,5 @@ print("✅ DONE!")
 print(f"   Multi-class Accuracy : {acc*100:.2f}%")
 print(f"   Binary Accuracy      : {bin_acc*100:.2f}%")
 print(f"   Binary F1-Score      : {bin_f1*100:.2f}%")
-print(f"   DP ε                 : {epsilon:.4f}")
+print(f"   Heuristic noise indicator (not DP ε): {epsilon:.4f}")
 print("="*60)

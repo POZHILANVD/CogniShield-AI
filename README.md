@@ -1,147 +1,115 @@
-# 🛡️ AI-Powered Intrusion Detection System
-### using Federated Learning + Differential Privacy + SHAP/LIME
+# CogniShield AI
 
-![Python](https://img.shields.io/badge/Python-3.13-blue)
-![PyTorch](https://img.shields.io/badge/PyTorch-2.x-red)
-![Streamlit](https://img.shields.io/badge/Dashboard-Streamlit-green)
-![License](https://img.shields.io/badge/License-MIT-yellow)
+An explainable intrusion-detection research prototype combining a PyTorch classifier, federated-learning experiments, anomaly detection, graph analysis, and a web dashboard.
 
-## 🎯 What This Project Solves
+## Current project status
 
-Traditional IDS systems require centralizing sensitive network
-data — violating privacy regulations like GDPR and RBI compliance.
+This repository is a local academic prototype, not a production security product.
 
-This system enables **5 organizations to collaboratively build
-a smarter IDS without sharing any raw network data.**
+| Capability | Current implementation |
+|---|---|
+| Network-flow classification | PyTorch IDS classifier; the API reports whether a trained model artifact loaded |
+| Anomaly detection | Isolation Forest and Transformer demonstrations; the standalone LSTM autoencoder is not part of API inference |
+| Explainability | Integrated Gradients-style feature attribution and LIME in the API; a separate SHAP script is available |
+| Federated learning | In-process FedAvg demonstrations; `federated_train.py` trains over local client shards |
+| Privacy | The current parameter-noise and masking examples do **not** provide formal differential privacy or cryptographic secure aggregation |
+| Graph analysis and response planning | Synthetic topology, simulated DQN scenarios, and algorithm demonstrations |
+| Live traffic | The WebSocket replays reference/demo rows; packet capture is separate and not connected to the API |
 
-## 🏆 Results
+Displayed scores should not be treated as validated benchmark results until the training and evaluation pipeline has been run on the intended dataset. Never use recommendations from this prototype to automatically block production traffic.
 
-| Metric | Value |
-|--------|-------|
-| Multi-class Accuracy | 91.79% |
-| Binary F1-Score | 99.43% |
-| Attack Types Detected | 15 |
-| Differential Privacy ε | 0.000484 |
-| Federated Clients | 5 |
-| Dataset Size | 2.5M packets |
+## Requirements
 
-## 🔧 Architecture
+- Python 3.12 (the backend Dockerfile uses Python 3.12)
+- Node.js 20 and npm
+- CICIDS2017 CSV files for training; obtain them from the [Canadian Institute for Cybersecurity dataset page](https://www.unb.ca/cic/datasets/ids-2017.html)
 
-1. 📡 Network Traffic (CICIDS2017 — 2.5M packets)
-2. 🧹 Preprocessing + Non-IID Split across 5 clients
-3. 🧠 LSTM Autoencoder (zero-day anomaly detection)
-4. 🌐 Federated Learning (FedAvg — 10 rounds)
-5. 🔒 Differential Privacy (ε = 0.000484)
-6. 🔍 SHAP + LIME Explainability
-7. 📊 Real-time Streamlit Dashboard
+## Setup on Windows
 
-## 🚀 Components
+From the project directory:
 
-| Component | Purpose |
-|-----------|---------|
-| LSTM Autoencoder | Anomaly detection via reconstruction error |
-| Federated Learning | Privacy-preserving distributed training |
-| Differential Privacy | Formal (ε,δ)-DP guarantee |
-| SHAP | Global feature importance |
-| LIME | Per-prediction explanation |
-| Streamlit Dashboard | Real-time monitoring |
-
-## 📊 Dataset
-
-CICIDS2017 — Canadian Institute for Cybersecurity
-- 2.5 million real network packets
-- 15 attack types including DDoS, PortScan,
-  SQL Injection, XSS, Heartbleed, Bot, FTP-Patator
-
-## ⚡ Quick Start
-
-**Step 1 — Clone and install:**
-```bash
-git clone https://github.com/mahalakshmi0046/ai-ids-federated-learning
-cd ai-ids-federated-learning
+```powershell
+py -3.12 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
 pip install -r requirements.txt
 ```
 
-**Step 2 — Download CICIDS2017 dataset:**
-**Step 3 — Run pipeline:**
-```bash
+Put the original CICIDS2017 CSV files in `raw_data\`. If they are stored elsewhere, set `COGNISHIELD_RAW_DATA_DIR` to that directory before running preprocessing.
+
+Preprocess the dataset and create five disjoint, non-IID client shards:
+
+```powershell
 python preprocess.py
-python models/lstm_autoencoder.py
-python models/xai_explainer.py
-python final_final_fix.py
-streamlit run dashboard/app.py
 ```
 
-## 📦 Requirements
-torch
-scikit-learn
-pandas
-numpy
-matplotlib
-seaborn
-streamlit
-fastapi
-uvicorn
-shap
-lime
-scapy
-## 🌐 Real-World Application
+The scaler is fitted on the training partition only. Preprocessing writes client shards, the held-out test partition, feature metadata, and the scaler under `data\`.
 
-Applicable in:
-- 🏦 Banking (RBI compliance — cannot share transaction logs)
-- 🏥 Healthcare (patient data privacy — HIPAA equivalent)
-- 📡 Telecom (subscriber data protection)
-- 🏭 Industrial networks (SCADA security)
+Run the local FedAvg training experiment:
 
-## 🔍 Why Not LLMs?
+```powershell
+python federated_train.py
+```
 
-| Factor | LLM | Our Model |
-|--------|-----|-----------|
-| Inference speed | 500ms+ | Less than 1ms |
-| Model size | 800GB+ | 2MB |
-| Privacy | Sends data to API | Fully local |
-| Explainability | Black box | SHAP + LIME |
-| Real-time capable | No | Yes |
+The model is saved under `models\fl_global_model.pth`; round metrics are written under `results\fl_log.txt`. This is a single-process experiment over local shards, not a multi-organization Flower deployment. Its parameter noise is a heuristic and must not be reported as a differential-privacy guarantee.
 
-## 📈 FL Training Progress
+To launch the optional Streamlit research dashboard after preprocessing and training:
 
-| Round | Multi-class Accuracy | Binary F1 |
-|-------|---------------------|-----------|
-| Round 1 | 87.99% | 98.89% |
-| Round 5 | 89.24% | 99.39% |
-| Round 10 | 91.79% | 99.43% |
+```powershell
+# Set these only if your artifacts are stored outside the project defaults.
+$env:COGNISHIELD_DATA_DIR = "C:\path\to\data"
+$env:COGNISHIELD_MODEL_DIR = "C:\path\to\models"
+$env:COGNISHIELD_RESULT_DIR = "C:\path\to\results"
+streamlit run dashboard\app.py
+```
 
-## 👩‍💻 Author
+The dashboard uses the same configured artifact directories and reports missing artifacts rather than silently loading files from another machine-specific path. Its replay feed uses saved test flows, not live network capture.
 
-**Mahalakshmi**
-Final Year B.Tech CSE
-2026-27 Batch
+You can override artifact locations with `COGNISHIELD_DATA_DIR`, `COGNISHIELD_MODEL_DIR`, `COGNISHIELD_RESULT_DIR`, and `COGNISHIELD_RAW_DATA_DIR`.
 
-## 📚 References
+For the optional database services, copy `.env.example` to `.env`, replace the placeholder passwords with unique local values, then start Compose:
 
-- Zhang et al. (2025) — "FedIDS: Privacy-Preserving Intrusion 
-  Detection using Federated Learning" — IEEE Transactions on 
-  Information Forensics and Security
+```powershell
+Copy-Item .env.example .env
+docker compose up --build
+```
 
-- Nguyen et al. (2024) — "LSTM-based Anomaly Detection for 
-  Network Intrusion with Federated Learning" — 
-  IEEE Symposium on Security and Privacy
+Do not commit `.env` or use development credentials in a deployed environment.
 
-- Li et al. (2024) — "Differential Privacy in Federated 
-  Learning for Cybersecurity Applications" — 
-  ACM CCS 2024
+## Run the application
 
-- Rahman et al. (2023) — "Explainable AI for Network Intrusion 
-  Detection: SHAP and LIME Analysis on CICIDS2017" — 
-  Computers and Security, Elsevier
+Start the backend from the project directory:
 
-- Agrawal et al. (2023) — "FedProx for Non-IID Network Traffic 
-  Classification in Heterogeneous Organizations" — 
-  IEEE INFOCOM 2023
+```powershell
+python -m uvicorn api.rest_api:app --reload
+```
 
-- Ferrag et al. (2024) — "Generative AI and Large Language 
-  Models for Cyber Security: A Review vs Traditional ML IDS" — 
-  arXiv 2024 (justifies why LLMs unsuitable for real-time IDS)
+In another terminal:
 
-- CICIDS2017 Dataset — Sharafaldin et al. — 
-  University of New Brunswick (benchmark used in 500+ papers)
+```powershell
+cd frontend
+npm ci
+npm run dev
+```
+
+Open the frontend URL printed by Vite (normally `http://localhost:5173`). The API and interactive docs are at `http://localhost:8000` and `http://localhost:8000/docs`.
+
+Check `GET /api/health` for `model_status` and `reference_data_mode`. If the trained model is unavailable, the application will identify that it initialized an untrained model; predictions from that state are for UI/demo purposes only.
+
+## Tests and builds
+
+```powershell
+python -m pytest tests\test_cognishield.py -v
+cd frontend
+npm run build
+```
+
+The GitHub Actions workflow runs the backend test file, builds the frontend, and builds Docker images. It does not publish or deploy them.
+
+## Important limitations before deployment
+
+- Flower is optional and its client adapter is not wired to a running coordinator.
+- The API's WebSocket source is a reference-data replay, not live endpoint telemetry.
+- PostgreSQL, Redis, and Neo4j are not all used for persistence by the current storage implementation.
+- Authentication, authorization, TLS termination, production secret management, formal privacy accounting, and operational response controls still need implementation and review.
+- `models\fl_xai_explainer.py` is a standalone SHAP analysis script and requires artifacts produced by preprocessing and training.
