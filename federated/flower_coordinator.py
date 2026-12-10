@@ -1,4 +1,4 @@
-"""Federated Learning Coordinator supporting Flower (flwr) clients, secure masking, FedAvg, and DP."""
+"""In-process federated-learning demonstration; not a production coordinator."""
 
 import hashlib
 from typing import Dict, List
@@ -72,7 +72,7 @@ class MultiAgentFLCoordinator:
         client_updates = []
         agent_reports = []
 
-        # Pairwise zero-sum masks across 5 clients (simulated secure aggregation)
+        # Deterministic demonstration masks; the coordinator can still see each update.
         masks = [rng.normal(0.0, 0.01, size=w.shape).astype(np.float32) for w in global_weights]
         total_samples = sum(p["samples"] for p in AGENT_PROFILES)
 
@@ -99,7 +99,7 @@ class MultiAgentFLCoordinator:
                 loss_val = float(loss.item())
 
             local_w = self._get_weights(local_model)
-            # Clip & add calibrated DP Gaussian noise + zero-sum mask
+            # Apply heuristic weight scaling, noise, and masking without a privacy guarantee.
             dp_w = []
             sign = 1.0 if i < 4 else -4.0  # sum of masks cancels out across the 5 clients
             for idx_layer, w in enumerate(local_w):

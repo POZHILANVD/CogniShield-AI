@@ -68,7 +68,11 @@ class RealTimeXAIEngine:
                     "feature_attribution": round(val, 5),
                     "abs_importance": round(abs(val), 5),
                     "scaled_value": round(float(x_scaled[idx]), 4),
-                    "direction": "Increases Attack Risk" if val >= 0 else "Supports Benign",
+                    "direction": (
+                        "Supports predicted class"
+                        if val >= 0
+                        else "Opposes predicted class"
+                    ),
                 }
             )
         return results

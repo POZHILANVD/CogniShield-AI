@@ -1,4 +1,4 @@
-﻿
+
 # Python
 .venv/
 venv/
@@ -16,6 +16,10 @@ build/
 *.tsbuildinfo
 database/*.db
 database/report_*.csv
+/data/
+/external_data/
+/results/
+/raw_data/
 
 # Backup files
 dashboard/*backup*.py

@@ -2,12 +2,15 @@
 
 import os
 import pickle
+import warnings
 from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 import pandas as pd
 import torch
 import torch.nn as nn
+from sklearn.exceptions import InconsistentVersionWarning
+from sklearn.preprocessing import StandardScaler
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -158,13 +161,65 @@ def load_feature_cols() -> List[str]:
 
 def load_scaler() -> Optional[Any]:
     scaler_path = os.path.join(DATA_DIR, "scaler.pkl")
-    if os.path.exists(scaler_path):
-        try:
-            with open(scaler_path, "rb") as f:
-                return pickle.load(f)
-        except Exception:
-            pass
-    return None
+    if not os.path.exists(scaler_path):
+        return None
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always", InconsistentVersionWarning)
+        with open(scaler_path, "rb") as f:
+            saved_scaler = pickle.load(f)
+
+    if not isinstance(saved_scaler, StandardScaler):
+        raise TypeError(
+            f"Expected a fitted scikit-learn StandardScaler at {scaler_path}."
+        )
+
+    expected_features = len(load_feature_cols())
+    saved_features = getattr(saved_scaler, "n_features_in_", None)
+    if saved_features != expected_features:
+        raise ValueError(
+            f"Scaler has {saved_features} features; expected {expected_features}."
+        )
+
+    scaler = StandardScaler(
+        copy=saved_scaler.copy,
+        with_mean=saved_scaler.with_mean,
+        with_std=saved_scaler.with_std,
+    )
+    for attribute in (
+        "mean_",
+        "var_",
+        "scale_",
+        "n_features_in_",
+        "n_samples_seen_",
+        "feature_names_in_",
+    ):
+        if hasattr(saved_scaler, attribute):
+            value = getattr(saved_scaler, attribute)
+            setattr(
+                scaler,
+                attribute,
+                value.copy() if isinstance(value, np.ndarray) else value,
+            )
+
+    version_warning = next(
+        (
+            warning.message
+            for warning in caught
+            if isinstance(warning.message, InconsistentVersionWarning)
+        ),
+        None,
+    )
+    if version_warning is not None:
+        warnings.warn(
+            "The scaler artifact was created with scikit-learn "
+            f"{version_warning.original_sklearn_version}; copied its fitted "
+            "statistics into the installed scikit-learn "
+            f"{version_warning.current_sklearn_version} StandardScaler without refitting.",
+            RuntimeWarning,
+            stacklevel=2,
+        )
+    return scaler
 
 
 def load_model_config() -> Dict[str, Any]:

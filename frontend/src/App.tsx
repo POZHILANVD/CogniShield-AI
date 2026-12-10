@@ -3,6 +3,7 @@ import {
   Activity,
   Brain,
   Cpu,
+  LogOut,
   Network,
   Radio,
   Shield,
@@ -27,6 +28,11 @@ import { AlgorithmsLab } from "./components/AlgorithmsLab";
 ChartJS.register(CategoryScale, LinearScale, PointElement, LineElement, BarElement, Tooltip, Legend);
 
 type TabKey = "predict" | "stream" | "graph" | "algorithms" | "federated";
+type AuthStatus = "checking" | "required" | "authenticated" | "unavailable";
+
+function messageFromError(error: unknown): string {
+  return error instanceof Error ? error.message : "An unexpected error occurred.";
+}
 
 const SEVERITY_STYLE: Record<string, string> = {
   CRITICAL: "bg-red-700/80 text-red-100 border-red-500",
@@ -37,11 +43,27 @@ const SEVERITY_STYLE: Record<string, string> = {
 };
 
 export default function App() {
+  const [authStatus, setAuthStatus] = useState<AuthStatus>("checking");
+  const [authError, setAuthError] = useState("");
+  const [apiError, setApiError] = useState("");
+  const [username, setUsername] = useState("");
+  const [loginUsername, setLoginUsername] = useState("");
+  const [loginPassword, setLoginPassword] = useState("");
+  const [loginBusy, setLoginBusy] = useState(false);
   const [activeTab, setActiveTab] = useState<TabKey>("predict");
   const [overview, setOverview] = useState<OverviewResponse | null>(null);
   const [predictions, setPredictions] = useState<PredictionRecord[]>([]);
-  const [summary, setSummary] = useState({ total: 0, attacks: 0, critical: 0, benign: 0, file: "" });
+  const [summary, setSummary] = useState({
+    total: 0,
+    uploaded: 0,
+    skipped: 0,
+    attacks: 0,
+    critical: 0,
+    benign: 0,
+    file: "",
+  });
   const [selectedPred, setSelectedPred] = useState<PredictionRecord | null>(null);
+  const [predictionSource, setPredictionSource] = useState<"sample" | "csv" | null>(null);
   const [loadingPred, setLoadingPred] = useState(false);
 
   const [wsConnected, setWsConnected] = useState(false);
@@ -51,22 +73,100 @@ export default function App() {
   const [flRoundResult, setFlRoundResult] = useState<any>(null);
 
   useEffect(() => {
-    api.getOverview().then(setOverview).catch(() => {});
+    let active = true;
+    api.getSession()
+      .then((session) => {
+        if (active) {
+          setUsername(session.username);
+          setAuthStatus("authenticated");
+        }
+      })
+      .catch((error: unknown) => {
+        if (active) {
+          const message = messageFromError(error);
+          const requiresLogin = message.includes("(401)");
+          setAuthError(requiresLogin ? "" : message);
+          setAuthStatus(requiresLogin ? "required" : "unavailable");
+        }
+      });
+    return () => {
+      active = false;
+    };
   }, []);
+
+  useEffect(() => {
+    if (authStatus !== "authenticated") return;
+    let active = true;
+    api.getOverview()
+      .then((data) => {
+        if (active) setOverview(data);
+      })
+      .catch((error: unknown) => {
+        if (active) setApiError(messageFromError(error));
+      });
+    return () => {
+      active = false;
+    };
+  }, [authStatus]);
+
+  useEffect(() => {
+    const expireSession = () => {
+      setAuthStatus("required");
+      setOverview(null);
+      setUsername("");
+      wsRef.current?.close();
+    };
+    window.addEventListener("cognishield:auth-expired", expireSession);
+    return () => window.removeEventListener("cognishield:auth-expired", expireSession);
+  }, []);
+
+  const submitLogin = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setLoginBusy(true);
+    setAuthError("");
+    try {
+      const session = await api.login(loginUsername, loginPassword);
+      setUsername(session.username);
+      setLoginPassword("");
+      setAuthStatus("authenticated");
+    } catch (error) {
+      setAuthError(messageFromError(error));
+    } finally {
+      setLoginBusy(false);
+    }
+  };
+
+  const signOut = async () => {
+    try {
+      await api.logout();
+      wsRef.current?.close();
+      setUsername("");
+      setOverview(null);
+      setAuthStatus("required");
+    } catch (error) {
+      setApiError(messageFromError(error));
+    }
+  };
 
   const runSamplePrediction = async () => {
     setLoadingPred(true);
+    setApiError("");
     try {
       const res = await api.predictSample();
       setPredictions(res.predictions);
       setSelectedPred(res.predictions[0] || null);
+      setPredictionSource("sample");
       setSummary({
         total: res.total_rows_analyzed,
+        uploaded: res.total_rows_analyzed,
+        skipped: 0,
         attacks: res.attacks_detected,
         critical: res.critical_threats,
         benign: res.benign_count,
         file: res.filename,
       });
+    } catch (error) {
+      setApiError(messageFromError(error));
     } finally {
       setLoadingPred(false);
     }
@@ -76,25 +176,40 @@ export default function App() {
     const file = e.target.files?.[0];
     if (!file) return;
     setLoadingPred(true);
+    setApiError("");
     try {
       const res = await api.predictCsv(file);
       setPredictions(res.predictions);
       setSelectedPred(res.predictions[0] || null);
+      setPredictionSource("csv");
       setSummary({
         total: res.total_rows_analyzed,
+        uploaded: res.total_rows_uploaded,
+        skipped: res.rows_skipped_invalid_features,
         attacks: res.attacks_detected,
         critical: res.critical_threats,
         benign: res.benign_count,
         file: res.filename,
       });
+    } catch (error) {
+      setApiError(messageFromError(error));
     } finally {
       setLoadingPred(false);
     }
   };
 
   const inspectXAI = async (sampleIdx: number) => {
-    const detailed = await api.explainSample(sampleIdx - 1);
-    setSelectedPred(detailed);
+    const prediction = predictions.find((item) => item.sample_id === sampleIdx);
+    if (!prediction) return;
+    setSelectedPred(prediction);
+    if (predictionSource !== "sample") return;
+
+    try {
+      const detailed = await api.explainSample(sampleIdx - 1);
+      setSelectedPred(detailed);
+    } catch (error) {
+      setApiError(messageFromError(error));
+    }
   };
 
   const toggleWebSocket = () => {
@@ -107,7 +222,13 @@ export default function App() {
     const wsUrl = `${proto}://${window.location.host}/ws/live-feed`;
     const ws = new WebSocket(wsUrl);
     ws.onopen = () => setWsConnected(true);
-    ws.onclose = () => setWsConnected(false);
+    ws.onclose = (event) => {
+      setWsConnected(false);
+      if (event.code === 1008) {
+        window.dispatchEvent(new Event("cognishield:auth-expired"));
+      }
+    };
+    ws.onerror = () => setApiError("Live telemetry WebSocket connection failed.");
     ws.onmessage = (evt) => {
       const rec: PredictionRecord = JSON.parse(evt.data);
       setLiveFeed((prev) => [rec, ...prev].slice(0, 40));
@@ -116,17 +237,88 @@ export default function App() {
   };
 
   const triggerFLRound = async () => {
-    const res = await api.runFLRound();
-    setFlRoundResult(res);
+    try {
+      setApiError("");
+      const res = await api.runFLRound();
+      setFlRoundResult(res);
+    } catch (error) {
+      setApiError(messageFromError(error));
+    }
   };
 
   const tabs: { key: TabKey; label: string; icon: React.ReactNode }[] = [
     { key: "predict", label: "Dataset Prediction & XAI", icon: <Upload className="h-4 w-4" /> },
-    { key: "stream", label: "Sample Replay Stream", icon: <Radio className="h-4 w-4" /> },
+    { key: "stream", label: "Live telemetry", icon: <Radio className="h-4 w-4" /> },
     { key: "graph", label: "GNN & Attack Graph", icon: <Network className="h-4 w-4" /> },
     { key: "algorithms", label: "DQN RL & Algorithms", icon: <Cpu className="h-4 w-4" /> },
     { key: "federated", label: "Federated Learning Demo", icon: <Brain className="h-4 w-4" /> },
   ];
+
+  if (authStatus === "checking") {
+    return (
+      <main className="flex min-h-screen items-center justify-center text-slate-200">
+        Checking your CogniShield session…
+      </main>
+    );
+  }
+
+  if (authStatus !== "authenticated") {
+    return (
+      <main className="flex min-h-screen items-center justify-center px-6 py-10">
+        <form
+          onSubmit={submitLogin}
+          className="w-full max-w-md space-y-5 rounded-2xl border border-cyber-border bg-cyber-panel p-8 shadow-xl"
+        >
+          <div className="flex items-center gap-3">
+            <Shield className="h-8 w-8 text-sky-400" />
+            <div>
+              <h1 className="text-xl font-bold text-white">CogniShield sign in</h1>
+              <p className="text-sm text-slate-400">Local research workspace</p>
+            </div>
+          </div>
+          {(authError || authStatus === "unavailable") && (
+            <div role="alert" className="rounded-lg border border-rose-500/40 bg-rose-950/40 p-3 text-sm text-rose-200">
+              {authError || "Authentication is unavailable. Check the API configuration."}
+            </div>
+          )}
+          {authStatus === "unavailable" && (
+            <p className="text-xs text-amber-200">
+              Configure COGNISHIELD_AUTH_USERNAME, COGNISHIELD_AUTH_PASSWORD, and
+              COGNISHIELD_AUTH_SECRET, then restart the API.
+            </p>
+          )}
+          <label className="block space-y-1 text-sm text-slate-200">
+            <span>Username</span>
+            <input
+              autoComplete="username"
+              value={loginUsername}
+              onChange={(event) => setLoginUsername(event.target.value)}
+              className="w-full rounded-lg border border-cyber-border bg-cyber-card px-3 py-2 text-white"
+              required
+            />
+          </label>
+          <label className="block space-y-1 text-sm text-slate-200">
+            <span>Password</span>
+            <input
+              type="password"
+              autoComplete="current-password"
+              value={loginPassword}
+              onChange={(event) => setLoginPassword(event.target.value)}
+              className="w-full rounded-lg border border-cyber-border bg-cyber-card px-3 py-2 text-white"
+              required
+            />
+          </label>
+          <button
+            type="submit"
+            disabled={loginBusy || authStatus === "unavailable"}
+            className="w-full rounded-lg bg-sky-600 px-4 py-2.5 font-semibold text-white hover:bg-sky-500 disabled:opacity-50"
+          >
+            {loginBusy ? "Signing in..." : "Sign in"}
+          </button>
+        </form>
+      </main>
+    );
+  }
 
   return (
     <div className="min-h-screen px-6 py-6">
@@ -152,8 +344,24 @@ export default function App() {
                   {v}
                 </span>
               ))}
+            <span className="rounded-lg border border-cyber-border bg-cyber-card px-3 py-1.5 text-slate-300">
+              {username}
+            </span>
+            <button
+              onClick={signOut}
+              className="flex items-center gap-1 rounded-lg border border-cyber-border bg-cyber-card px-3 py-1.5 text-slate-300 hover:text-white"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+              Sign out
+            </button>
           </div>
         </header>
+
+        {apiError && (
+          <div role="alert" className="rounded-lg border border-rose-500/40 bg-rose-950/40 px-4 py-3 text-sm text-rose-200">
+            {apiError}
+          </div>
+        )}
 
         {overview && (
           <aside className="rounded-xl border border-amber-500/40 bg-amber-950/30 px-4 py-3 text-sm text-amber-100">
@@ -192,6 +400,9 @@ export default function App() {
                 <p className="text-sm text-slate-300">
                   Upload any CICIDS2017-compatible CSV file or run the built-in multi-attack validation slice.
                 </p>
+                <p className="mt-1 text-xs text-slate-400">
+                  Large CSVs are streamed and fully analyzed; detailed predictions show the first 200 flows.
+                </p>
               </div>
               <div className="flex flex-wrap items-center gap-3">
                 <label className="cursor-pointer rounded-lg border border-sky-500/60 bg-cyber-panel px-4 py-2 text-sm font-semibold text-sky-300 hover:bg-sky-950">
@@ -229,9 +440,20 @@ export default function App() {
               </div>
             )}
 
+            {predictionSource === "csv" && summary.skipped > 0 && (
+              <p className="text-sm text-amber-300" role="status">
+                Skipped {summary.skipped.toLocaleString()} of {summary.uploaded.toLocaleString()} rows with missing, non-numeric, or non-finite model features. The remaining {summary.total.toLocaleString()} rows were analyzed.
+              </p>
+            )}
+
             {predictions.length > 0 && (
               <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
                 <div className="lg:col-span-2 overflow-x-auto rounded-xl border border-cyber-border bg-cyber-card">
+                  {predictionSource === "csv" && predictions.length < summary.total && (
+                    <p className="px-4 pt-3 text-xs text-slate-400">
+                      All {summary.total.toLocaleString()} flows were analyzed. Showing the first {predictions.length.toLocaleString()} prediction details.
+                    </p>
+                  )}
                   <table className="w-full text-left text-xs">
                     <thead className="bg-cyber-panel text-sky-400 uppercase">
                       <tr>
@@ -292,9 +514,11 @@ export default function App() {
                             labels: selectedPred.feature_attributions.map((f) => f.feature),
                             datasets: [
                               {
-                                label: "|Integrated Gradients attribution|",
-                                data: selectedPred.feature_attributions.map((f) => f.abs_importance),
-                                backgroundColor: "#38bdf8",
+                                label: "Signed Integrated Gradients attribution",
+                                data: selectedPred.feature_attributions.map((f) => f.feature_attribution),
+                                backgroundColor: selectedPred.feature_attributions.map((f) =>
+                                  f.feature_attribution >= 0 ? "#38bdf8" : "#f97316"
+                                ),
                               },
                             ],
                           }}
@@ -308,6 +532,10 @@ export default function App() {
                           }}
                         />
                       )}
+                      <p className="text-[11px] text-slate-400">
+                        Positive values support the predicted class; negative values oppose it.
+                        Bulk CSV rows show Integrated Gradients; LIME is available for single-flow explanations.
+                      </p>
                       {selectedPred.lime_rules && (
                         <div className="space-y-1.5">
                           <div className="text-xs font-semibold text-purple-300">LIME Surrogate Rules</div>
@@ -334,8 +562,10 @@ export default function App() {
           <div className="space-y-4 rounded-xl border border-cyber-border bg-cyber-card p-5">
             <div className="flex items-center justify-between">
               <div>
-                <h2 className="text-xl font-bold text-white">WebSocket Sample Replay</h2>
-                <p className="text-sm text-slate-300">Replays reference/demo rows over /ws/live-feed; this is not live packet capture.</p>
+                <h2 className="text-xl font-bold text-white">Authorized Live Flow Telemetry</h2>
+                <p className="text-sm text-slate-300">
+                  Receives scored flow records from an authorized sensor. This API does not capture packets.
+                </p>
               </div>
               <button
                 onClick={toggleWebSocket}
@@ -344,7 +574,7 @@ export default function App() {
                 }`}
               >
                 <Activity className="h-4 w-4" />
-                {wsConnected ? "Disconnect Stream" : "Connect Sample Replay"}
+                {wsConnected ? "Disconnect Stream" : "Connect Live Feed"}
               </button>
             </div>
             <div className="overflow-x-auto">
@@ -359,6 +589,13 @@ export default function App() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-800">
+                  {liveFeed.length === 0 && (
+                    <tr>
+                      <td colSpan={5} className="px-4 py-8 text-center text-slate-400">
+                        No flow records received. Start the authorized flow-ingest agent to publish events.
+                      </td>
+                    </tr>
+                  )}
                   {liveFeed.map((item, idx) => (
                     <tr key={idx}>
                       <td className="px-4 py-2 font-mono text-slate-400">{item.timestamp}</td>

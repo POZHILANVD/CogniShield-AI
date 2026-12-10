@@ -2,11 +2,12 @@
 # Federated Learning IDS — Client-Side Class Balancing
 # ============================================================
 
+import json
 import numpy as np
 import torch
 import torch.nn as nn
 import os, warnings
-from sklearn.metrics import accuracy_score, f1_score
+from sklearn.metrics import accuracy_score, classification_report, f1_score
 from core.config import DATA_DIR, MODEL_DIR, RESULT_DIR
 
 warnings.filterwarnings('ignore')
@@ -14,7 +15,7 @@ np.random.seed(42)
 torch.manual_seed(42)
 
 print("="*60)
-print("  FL IDS — With Proper Balancing")
+print("  FL IDS - With Proper Balancing")
 print("="*60)
 
 os.makedirs(MODEL_DIR, exist_ok=True)
@@ -84,23 +85,10 @@ def set_params(m, params):
             for k, v in zip(keys, params)}
     m.load_state_dict(sd, strict=True)
 
-# Load test data — balanced evaluation
+# Load the complete held-out set; the preprocessor has already stratified it.
 X_test = np.load(f"{DATA_DIR}/X_test.npy")
 y_test = np.load(f"{DATA_DIR}/y_test.npy")
-
-# Balanced test set
-test_idx = []
-for cls in range(NUM_CLASSES):
-    idx = np.where(y_test == cls)[0]
-    if len(idx) > 0:
-        n = min(len(idx), 500)
-        test_idx.extend(
-            np.random.choice(idx, n, replace=False)
-        )
-test_idx    = np.array(test_idx)
-X_test_bal  = X_test[test_idx]
-y_test_bal  = y_test[test_idx]
-print(f"\n✅ Balanced test: {len(X_test_bal):,} samples")
+print(f"\nFull stratified test set: {len(X_test):,} samples")
 
 input_size    = X_test.shape[1]
 global_model  = IDSNet(input_size, NUM_CLASSES).to(device)
@@ -108,7 +96,7 @@ global_params = get_params(global_model)
 noise_indicator = 0.0
 
 with open(f"{RESULT_DIR}/fl_log.txt", "w") as f:
-    f.write("Round,Accuracy,F1,BinAcc,BinF1,Heuristic_Noise_Indicator\n")
+    f.write("Round,Accuracy,WeightedF1,MacroF1,BinAcc,BinF1,Heuristic_Noise_Indicator\n")
 
 for rnd in range(1, NUM_ROUNDS + 1):
     print(f"\n{'='*50}")
@@ -199,49 +187,94 @@ for rnd in range(1, NUM_ROUNDS + 1):
     set_params(global_model, noisy)
     global_params = get_params(global_model)
 
-    # Evaluate on balanced test
+    # Evaluate on every held-out row, not a capped subset.
     global_model.eval()
     preds = []
     with torch.no_grad():
-        for i in range(0, len(X_test_bal), 512):
+        for i in range(0, len(X_test), 512):
             b = torch.FloatTensor(
-                X_test_bal[i:i+512]
+                X_test[i:i+512]
             ).to(device)
             preds.extend(
                 global_model(b).argmax(dim=1).cpu().numpy()
             )
     preds = np.array(preds)
 
-    acc = accuracy_score(y_test_bal, preds)
-    f1  = f1_score(y_test_bal, preds,
+    acc = accuracy_score(y_test, preds)
+    f1  = f1_score(y_test, preds,
                    average='weighted', zero_division=0)
+    macro_f1 = f1_score(y_test, preds, average='macro', zero_division=0)
 
-    y_true_bin = (y_test_bal != benign_idx).astype(int)
+    y_true_bin = (y_test != benign_idx).astype(int)
     y_pred_bin = (preds != benign_idx).astype(int)
     bin_acc = accuracy_score(y_true_bin, y_pred_bin)
     bin_f1  = f1_score(y_true_bin, y_pred_bin,
                        zero_division=0)
 
-    print(f"\n  📊 Multi-class:")
+    print("\n  Multi-class:")
     print(f"     Accuracy : {acc*100:.2f}%")
-    print(f"     F1-Score : {f1*100:.2f}%")
-    print(f"  🎯 Binary:")
+    print(f"     Weighted F1: {f1*100:.2f}%")
+    print(f"     Macro F1 : {macro_f1*100:.2f}%")
+    print("  Binary:")
     print(f"     Accuracy : {bin_acc*100:.2f}%")
     print(f"     F1-Score : {bin_f1*100:.2f}%")
-    print(f"  Heuristic noise indicator (not DP ε): {noise_indicator:.6f}")
+    print(f"  Heuristic noise indicator (not DP epsilon): {noise_indicator:.6f}")
 
     with open(f"{RESULT_DIR}/fl_log.txt", "a") as f:
-        f.write(f"{rnd},{acc:.4f},{f1:.4f},"
+        f.write(f"{rnd},{acc:.4f},{f1:.4f},{macro_f1:.4f},"
                 f"{bin_acc:.4f},{bin_f1:.4f},"
                 f"{noise_indicator:.6f}\n")
 
 torch.save(global_model.state_dict(),
            f"{MODEL_DIR}/fl_global_model.pth")
 
+report = classification_report(
+    y_test,
+    preds,
+    labels=np.arange(NUM_CLASSES),
+    target_names=classes,
+    output_dict=True,
+    zero_division=0,
+)
+preprocessing_manifest_path = os.path.join(
+    DATA_DIR, "preprocessing_manifest.json"
+)
+if os.path.exists(preprocessing_manifest_path):
+    with open(preprocessing_manifest_path, encoding="utf-8") as manifest_file:
+        preprocessing_manifest = json.load(manifest_file)
+else:
+    preprocessing_manifest = {}
+evaluation = {
+    "evaluation_set": "complete stratified held-out split from capped per-class sample",
+    "test_rows": int(len(y_test)),
+    "class_support": {
+        label: int(np.sum(y_test == class_id))
+        for class_id, label in enumerate(classes)
+    },
+    "capture_file_label_counts": preprocessing_manifest.get(
+        "input_label_counts_by_file"
+    ),
+    "multiclass": report,
+    "binary": {
+        "accuracy": float(bin_acc),
+        "f1": float(bin_f1),
+    },
+    "limitations": [
+        "The source sample is capped per class and does not represent deployment prevalence.",
+        "Per-class metrics with fewer than 30 test examples are unstable.",
+        "The split is stratified by row, not grouped by capture day or host.",
+    ],
+}
+with open(f"{RESULT_DIR}/evaluation_report.json", "w", encoding="utf-8") as f:
+    json.dump(evaluation, f, indent=2)
+
 print("\n" + "="*60)
-print("✅ COMPLETE!")
+print("COMPLETE!")
 print(f"   Multi-class Accuracy : {acc*100:.2f}%")
+print(f"   Weighted F1          : {f1*100:.2f}%")
+print(f"   Macro F1             : {macro_f1*100:.2f}%")
 print(f"   Binary Accuracy      : {bin_acc*100:.2f}%")
 print(f"   Binary F1            : {bin_f1*100:.2f}%")
-print(f"   Heuristic noise indicator (not DP ε): {noise_indicator:.6f}")
+print(f"   Heuristic noise indicator (not DP epsilon): {noise_indicator:.6f}")
+print(f"   Evaluation report    : {RESULT_DIR}/evaluation_report.json")
 print("="*60)
